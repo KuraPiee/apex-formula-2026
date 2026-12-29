@@ -25,23 +25,20 @@ const app = express();
 app.use(cors({ origin: buildCorsOrigin() }));
 app.use(express.json());
 
-app.get('/health', async (_req, res) => {
-  try {
-    const rooms = await matchMaker.query({ name: 'race' });
-    res.json({
-      status: 'ok',
-      uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
-      rooms: rooms.length,
-      maxPlayersPerRoom: 20,
-    });
-  } catch {
-    res.json({
-      status: 'ok',
-      uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
-      rooms: 0,
-      maxPlayersPerRoom: 20,
-    });
-  }
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    name: 'Apex Formula 2026 Server',
+    status: 'ok',
+    playUrl: 'https://kurapiee.github.io/apex-formula-2026/',
+  });
+});
+
+app.get('/health', (_req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
+    maxPlayersPerRoom: 20,
+  });
 });
 
 app.get('/api/rooms', async (_req, res) => {
@@ -174,7 +171,7 @@ const gameServer = new Server({
 
 gameServer.define('race', RaceRoom);
 
-httpServer.listen(PORT, '0.0.0.0', () => {
+void gameServer.listen(PORT, '0.0.0.0').then(() => {
   console.log(`[Apex Formula Server] Listening on http://0.0.0.0:${PORT} (ws://localhost:${PORT})`);
 });
 
