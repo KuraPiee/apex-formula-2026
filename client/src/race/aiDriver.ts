@@ -474,6 +474,8 @@ export class AiDriverManager {
 
       // 2. Clean Start Lane Hold (first 110m after launch) — zero Turn 1 weaving chaos
       let desiredLat = car.gridLaneOffset;
+      let evadingObstacle = false;
+      let emergencyBraking = false;
       const scEntry = scActive ? scOrderRank.get(car.id) : undefined;
       const scGapAheadRaw = scActive ? ((scS - car.s) % len + len) % len : 99999;
       const aheadOfSc = scActive && scGapAheadRaw > len - 35;
@@ -517,7 +519,10 @@ export class AiDriverManager {
         const apexOffset = -Math.sign(blendCurv) * Math.min(Math.abs(blendCurv) * 260, maxLat * 0.72);
         desiredLat = car.baseLineOffset * 0.35 + apexOffset;
 
-        // 3. Predictive AI-to-AI collision avoidance & overtaking (scan up to 40m ahead)
+        const halfRoad = currentSample.roadWidth * 0.5;
+        const evasionMaxLat = Math.max(maxLat, halfRoad - 1.35);
+
+        // 3. Bulletproof Predictive AI-to-AI avoidance & overtaking (scan up to 145m ahead)
         car.overtakeTimer = Math.max(0, car.overtakeTimer - safeDt);
         for (let j = 0; j < this.cars.length; j++) {
           if (i === j) continue;
@@ -526,90 +531,137 @@ export class AiDriverManager {
           if (ds < -len * 0.5) ds += len;
           if (ds > len * 0.5) ds -= len;
 
-          if (ds > 0 && ds < 40) {
+          if (ds > 0 && ds < 145) {
             const dLat = other.lateralOffset - car.lateralOffset;
             const absLat = Math.abs(dLat);
-            if (absLat < 2.9) {
-              if (car.overtakeTimer <= 0) {
-                const roomRight = maxLat - other.lateralOffset;
-                const roomLeft = other.lateralOffset + maxLat;
-                car.overtakeSide = roomRight >= roomLeft ? 1 : -1;
-                car.overtakeTimer = 2.0;
-              }
-              desiredLat = Math.max(
-                -maxLat,
-                Math.min(maxLat, other.lateralOffset + car.overtakeSide * 3.6),
-              );
+            const closingSpeed = Math.max(0, car.speedMs - other.speedMs);
 
-              // Proportional braking based on closing speed when blocked or < 12m
-              const closingSpeed = Math.max(0, car.speedMs - other.speedMs);
-              if (ds < 12 || (closingSpeed > 4 && ds < 26)) {
-                const factor = Math.max(0.15, (ds - 4.2) / 9.5);
-                const safeMatch = Math.max(0, other.speedMs - closingSpeed * 0.35);
-                targetSpeed = Math.min(targetSpeed, other.dnf ? safeMatch * 0.45 : Math.min(safeMatch, other.speedMs * factor));
+            if ((closingSpeed > 3 && ds < 145) || ds < 40) {
+              if (absLat < 3.4) {
+                if (car.overtakeTimer <= 0) {
+                  const roomRight = evasionMaxLat - other.lateralOffset;
+                  const roomLeft = other.lateralOffset + evasionMaxLat;
+                  car.overtakeSide = roomRight >= roomLeft ? 1 : -1;
+                  car.overtakeTimer = 1.6;
+                }
+                desiredLat = Math.max(
+                  -evasionMaxLat,
+                  Math.min(evasionMaxLat, other.lateralOffset + car.overtakeSide * 4.2),
+                );
+                evadingObstacle = true;
+
+                // Exact kinematic safe braking distance (stops completely if blocked!)
+                const obsSpeed = other.dnf ? 0 : Math.max(0, other.speedMs);
+                const safeSpeed = Math.sqrt(
+                  Math.max(0, obsSpeed * obsSpeed + 2 * 22 * Math.max(0, ds - 9.5)),
+                );
+                if (safeSpeed < targetSpeed) {
+                  targetSpeed = Math.min(targetSpeed, safeSpeed);
+                  emergencyBraking = true;
+                }
+              } else if (ds < 7.0 && absLat < 2.8) {
+                const pushDir = dLat >= 0 ? -1 : 1;
+                desiredLat = Math.max(-evasionMaxLat, Math.min(evasionMaxLat, car.lateralOffset + pushDir * 1.2));
               }
-            } else if (ds < 6.5 && absLat < 2.6) {
-              // Maintain >= 2.6m side-by-side racing room
-              const pushDir = dLat >= 0 ? -1 : 1;
-              desiredLat = Math.max(-maxLat, Math.min(maxLat, car.lateralOffset + pushDir * 0.9));
             }
           }
         }
 
-        // 4. Predictive Player collision avoidance (scan up to 40m ahead)
+        // 4. Bulletproof Anti-Rear-End Player Avoidance (scan up to 145m ahead!)
         const pdx = playerPos.x - car.position.x;
         const pdz = playerPos.z - car.position.z;
         const pDistSq = pdx * pdx + pdz * pdz;
-        if (pDistSq < 42 * 42) {
+        if (pDistSq < 150 * 150) {
           const fwdDot = pdx * currentSample.tangent.x + pdz * currentSample.tangent.z;
           const latDot = pdx * currentSample.right.x + pdz * currentSample.right.z;
+          const relLat = latDot; // player lateral offset relative to AI
+          const absRelLat = Math.abs(relLat);
+          const obsSpeed = Math.max(0, playerSpeedMs);
+          const closingSpeed = Math.max(0, car.speedMs - obsSpeed);
 
-          if (fwdDot > 0 && fwdDot < 40 && Math.abs(latDot) < 2.9) {
-            // Player ahead — actively steer to the wider clear lane (±3.6m clamped)
-            const roomRight = maxLat - latDot;
-            const roomLeft = latDot + maxLat;
-            const passDir = roomRight >= roomLeft ? 1 : -1;
-            desiredLat = Math.max(-maxLat, Math.min(maxLat, latDot + passDir * 3.6));
-
-            // Proportional braking on closing speed when blocked or < 12m
-            const closingSpeed = Math.max(0, car.speedMs - playerSpeedMs);
-            if (fwdDot < 12 || (closingSpeed > 4 && fwdDot < 24)) {
-              const safeMatch = Math.max(0, playerSpeedMs * Math.max(0.25, (fwdDot - 4.0) / 8.5));
-              targetSpeed = Math.min(targetSpeed, Math.min(safeMatch, car.speedMs - closingSpeed * 0.4));
+          if (fwdDot > 0 && fwdDot < 145 && (closingSpeed > 3 || fwdDot < 40)) {
+            if (absRelLat < 3.8) {
+              // Immediately commit to the wider open side of the road
+              const playerLatOnRoad = car.lateralOffset + relLat;
+              const roomRight = evasionMaxLat - playerLatOnRoad;
+              const roomLeft = playerLatOnRoad + evasionMaxLat;
+              const passDir = roomRight >= roomLeft ? 1 : -1;
+              desiredLat = Math.max(
+                -evasionMaxLat,
+                Math.min(evasionMaxLat, playerLatOnRoad + passDir * 4.4),
+              );
+              evadingObstacle = true;
             }
-          } else if (Math.abs(fwdDot) <= 5.5 && Math.abs(latDot) < 2.6) {
-            // Side-by-side: leave >= 2.6m racing room so AI never side-swipes the player
-            const pushDir = latDot >= 0 ? -1 : 1;
-            desiredLat = Math.max(-maxLat, Math.min(maxLat, car.lateralOffset + pushDir * 1.4));
-          } else if (diff.defendsLine && fwdDot < -5.5 && fwdDot > -18 && Math.abs(blendCurv) > 0.002) {
+
+            // If still laterally aligned (< 3.4m), brake smoothly down to safeSpeed (all the way to 0 km/h!)
+            if (absRelLat < 3.4) {
+              const safeSpeed = Math.sqrt(
+                Math.max(0, obsSpeed * obsSpeed + 2 * 22 * Math.max(0, fwdDot - 9.5)),
+              );
+              if (safeSpeed < targetSpeed) {
+                targetSpeed = Math.min(targetSpeed, safeSpeed);
+                emergencyBraking = true;
+              }
+              if (fwdDot < 11.5 && absRelLat < 2.6) {
+                targetSpeed = Math.min(targetSpeed, obsSpeed * 0.5);
+                emergencyBraking = true;
+              }
+            }
+          } else if (Math.abs(fwdDot) <= 6.0 && absRelLat < 2.8) {
+            // Side-by-side: leave >= 2.8m racing room
+            const pushDir = relLat >= 0 ? -1 : 1;
+            desiredLat = Math.max(-evasionMaxLat, Math.min(evasionMaxLat, car.lateralOffset + pushDir * 1.5));
+          } else if (diff.defendsLine && fwdDot < -6.0 && fwdDot > -18 && Math.abs(blendCurv) > 0.002) {
             const inside = -Math.sign(blendCurv) * maxLat * 0.65;
             desiredLat = inside;
           }
         }
       } else {
-        // Still keep longitudinal spacing off the line
+        // Still keep longitudinal spacing off the line AND avoid stopped player
         for (let j = 0; j < this.cars.length; j++) {
           if (i === j) continue;
           const other = this.cars[j];
           let ds = other.s - car.s;
           if (ds < -len * 0.5) ds += len;
           if (ds > len * 0.5) ds -= len;
-          if (ds > 0 && ds < 8.5 && Math.abs(other.lateralOffset - car.lateralOffset) < 2.0) {
-            targetSpeed = Math.min(targetSpeed, other.speedMs * 0.92);
+          if (ds > 0 && ds < 12 && Math.abs(other.lateralOffset - car.lateralOffset) < 2.6) {
+            const safeSpeed = Math.sqrt(
+              Math.max(0, other.speedMs * other.speedMs + 2 * 22 * Math.max(0, ds - 9.0)),
+            );
+            targetSpeed = Math.min(targetSpeed, safeSpeed);
+          }
+        }
+        const pdx = playerPos.x - car.position.x;
+        const pdz = playerPos.z - car.position.z;
+        const fwdDot = pdx * currentSample.tangent.x + pdz * currentSample.tangent.z;
+        const latDot = pdx * currentSample.right.x + pdz * currentSample.right.z;
+        if (fwdDot > 0 && fwdDot < 35 && Math.abs(latDot) < 3.4) {
+          const safeSpeed = Math.sqrt(
+            Math.max(0, Math.max(0, playerSpeedMs) ** 2 + 2 * 22 * Math.max(0, fwdDot - 9.5)),
+          );
+          targetSpeed = Math.min(targetSpeed, safeSpeed);
+          if (fwdDot < 25) {
+            const roomRight = maxLat - (car.lateralOffset + latDot);
+            const roomLeft = car.lateralOffset + latDot + maxLat;
+            desiredLat = Math.max(-maxLat, Math.min(maxLat, car.lateralOffset + (roomRight >= roomLeft ? 3.8 : -3.8)));
+            evadingObstacle = true;
+            emergencyBraking = true;
           }
         }
       }
 
-      // Clamp target strictly inside safe track bounds
-      car.targetLateral = Math.max(-maxLat, Math.min(maxLat, desiredLat));
+      // Clamp target strictly inside safe track bounds (wider evasion margin when dodging!)
+      const activeMaxLat = evadingObstacle ? Math.max(maxLat, currentSample.roadWidth * 0.5 - 1.35) : maxLat;
+      car.targetLateral = Math.max(-activeMaxLat, Math.min(activeMaxLat, desiredLat));
 
-      // Rate-limited smooth lane change (max 2.6 m/s) — zero zig-zag!
+      // Crisp evasive steering (5.8 m/s) when dodging obstacles; smooth 2.6 m/s otherwise
+      const latCap = evadingObstacle ? 5.8 : MAX_LANE_CHANGE_SPEED;
       const latErr = car.targetLateral - car.lateralOffset;
-      const desiredLatVel = Math.max(-MAX_LANE_CHANGE_SPEED, Math.min(MAX_LANE_CHANGE_SPEED, latErr * 2.4));
-      car.lateralVel += (desiredLatVel - car.lateralVel) * (1 - Math.exp(-5.0 * safeDt));
-      car.lateralOffset = Math.max(-maxLat, Math.min(maxLat, car.lateralOffset + car.lateralVel * safeDt));
+      const desiredLatVel = Math.max(-latCap, Math.min(latCap, latErr * (evadingObstacle ? 3.8 : 2.4)));
+      car.lateralVel += (desiredLatVel - car.lateralVel) * (1 - Math.exp(-(evadingObstacle ? 8.5 : 5.0) * safeDt));
+      car.lateralOffset = Math.max(-activeMaxLat, Math.min(activeMaxLat, car.lateralOffset + car.lateralVel * safeDt));
 
-      // 5. Smooth longitudinal speed integration
+      // 5. Smooth longitudinal speed integration (emergency deceleration when avoiding rear-end!)
       if (car.speedMs < targetSpeed) {
         const dragFactor = Math.max(0.28, 1 - (car.speedMs / 100) * 0.62);
         const classBoost =
@@ -628,7 +680,8 @@ export class AiDriverManager {
         const accel = diff.accelMs2 * dragFactor * launchBoost * classBoost;
         car.speedMs = Math.min(targetSpeed, car.speedMs + accel * safeDt);
       } else {
-        car.speedMs = Math.max(targetSpeed, car.speedMs - diff.brakeMs2 * safeDt);
+        const decel = emergencyBraking ? Math.max(diff.brakeMs2, 38) : diff.brakeMs2;
+        car.speedMs = Math.max(targetSpeed, car.speedMs - decel * safeDt);
       }
 
       // 6. Continuous interpolated advance along spline (strictly clamped behind Safety Car!)

@@ -34,9 +34,12 @@ import { DrivingHud } from './ui/drivingHud.js';
 import { MainMenu, type RaceLaunchConfig } from './ui/mainMenu.js';
 import {
   USER_PREFS_STORAGE_KEY,
+  type UserPrefs,
   loadUserPrefs,
   saveUserPrefs,
+  setUserPrefsSyncHandler,
 } from './ui/userPrefs.js';
+import { restoreAuthSession, syncPrefsToAccount } from './net/authClient.js';
 
 const SHOWROOM_POS = { x: 0, y: 0.65, z: 0 };
 
@@ -708,6 +711,44 @@ async function bootstrap(): Promise<void> {
       },
       onToggleRadio: (enabled) => raceRadio.setEnabled(enabled),
       onToggleTouch: (enabled) => touchControls.setEnabled(enabled),
+      onApplyPrefs: (next: UserPrefs) => {
+        activeVehicleClass = next.vehicleClass in VEHICLE_SPECS ? next.vehicleClass : 'af26';
+        activeTeam = FICTIONAL_TEAMS.find((t) => t.id === next.teamId) ?? activeTeam;
+        activeTireCompound = next.tireCompound;
+        carMesh.setVehicleClass(activeVehicleClass);
+        ghostMesh.setVehicleClass(activeVehicleClass);
+        carMesh.setTeam(activeTeam);
+        carMesh.setTireCompound(activeTireCompound);
+        hud.syncTeam(activeTeam);
+        sceneManager.setQuality(next.graphicsQuality);
+        soundEngine.setVolume(next.masterVolume);
+        soundEngine.setMuted(next.muted);
+        raceRadio.setVolume(next.masterVolume);
+        raceRadio.setEnabled(next.radioEnabled);
+        hud.syncVolume(next.masterVolume, next.muted);
+        inputManager.setAssists({
+          absEnabled: next.absEnabled,
+          tcEnabled: next.tcEnabled,
+          autoShift: next.autoShift,
+        });
+        inputManager.setWheelMode(next.wheelMode);
+        inputManager.setWheelConfig({
+          steeringRange: next.wheelRange,
+          deadzone: next.wheelDeadzone,
+          invertThrottle: next.invertThrottle,
+          invertBrake: next.invertBrake,
+        });
+        touchControls.setEnabled(next.touchEnabled);
+        vehicle.setSetup(mainMenu.getSetupForCircuit(next.circuitId));
+        if (
+          next.cameraMode === 'chase' ||
+          next.cameraMode === 'tcam' ||
+          next.cameraMode === 'tcam_close' ||
+          next.cameraMode === 'cockpit'
+        ) {
+          preferredCameraMode = next.cameraMode;
+        }
+      },
       onStartRace: startRace,
       onResume: () => {
         if (paused) togglePause();
@@ -722,6 +763,14 @@ async function bootstrap(): Promise<void> {
     touchControls.isEnabled(),
   );
   vehicle.setSetup(mainMenu.getSetupForCircuit(prefs.circuitId));
+  setUserPrefsSyncHandler((next) => {
+    void syncPrefsToAccount(mainMenu.getServerUrl(), next as unknown as Record<string, unknown>);
+  });
+  void restoreAuthSession(mainMenu.getServerUrl()).then((session) => {
+    if (session) {
+      mainMenu.applyAuthSession(session);
+    }
+  });
 
   // Launch simultaneously when host starts online race
   mpClient.onRaceStart((startCfg) => {

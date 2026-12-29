@@ -8,6 +8,7 @@ node_modules/
 # Runtime server data
 server/data/*.json
 server/data/*.tmp
+server/data/*.txt
 
 # Environment & secrets
 .env

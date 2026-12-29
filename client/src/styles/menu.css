@@ -1568,6 +1568,255 @@
   justify-content: flex-end;
 }
 
+/* ---------- 3-Step Guided Wizard (Solo & Co-op Host) ---------- */
+.wizard-stepper-bar {
+  position: relative;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 24px;
+  background: linear-gradient(180deg, rgba(11, 12, 14, 0.88), rgba(11, 12, 14, 0.48));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  pointer-events: auto;
+}
+
+.wizard-mode-tag {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  padding: 3px 9px;
+  background: rgba(225, 6, 0, 0.22);
+  border-left: 3px solid var(--ms-red);
+  color: #fecaca;
+  text-transform: uppercase;
+  margin-right: 8px;
+}
+
+.wizard-mode-tag.coop {
+  background: rgba(16, 185, 129, 0.2);
+  border-left-color: #10b981;
+  color: #a7f3d0;
+}
+
+.wizard-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  color: #9ca3af;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.wizard-step-btn .w-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+  font-size: 11px;
+  font-weight: 900;
+  transform: skewX(-10deg);
+}
+
+.wizard-step-btn.active {
+  background: rgba(225, 6, 0, 0.18);
+  border-color: var(--ms-red);
+  color: #ffffff;
+}
+
+.wizard-step-btn.active .w-num {
+  background: var(--ms-red);
+  color: #ffffff;
+}
+
+.wizard-step-btn.done {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #d1fae5;
+}
+
+.wizard-step-btn.done .w-num {
+  background: #22c55e;
+  color: #052e16;
+}
+
+.wizard-step-sep {
+  color: rgba(255, 255, 255, 0.28);
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.wizard-cancel-btn {
+  margin-left: auto;
+  padding: 5px 12px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #cbd5e1;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.wizard-cancel-btn:hover {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.wizard-nav-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wizard-back-btn {
+  padding: 10px 18px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f3f4f6;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.wizard-back-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.wizard-summary-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.wizard-summary-card {
+  width: min(760px, 94vw);
+  background: rgba(11, 12, 14, 0.92);
+  border-top: 3px solid var(--ms-red);
+  border-left: 1px solid var(--ms-line-strong);
+  border-right: 1px solid var(--ms-line-strong);
+  border-bottom: 1px solid var(--ms-line-strong);
+  border-radius: 2px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+.wizard-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 18px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--ms-line);
+}
+
+.ws-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border-left: 3px solid var(--ms-red);
+}
+
+.ws-chip-lbl {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: #9ca3af;
+}
+
+.ws-chip-val {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wizard-summary-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wizard-opt-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wizard-summary-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-top: 1px solid var(--ms-line);
+  background: rgba(0, 0, 0, 0.3);
+}
+
+/* ---------- Auth Modal Tabs ---------- */
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.auth-tab-btn {
+  padding: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.auth-tab-btn.active {
+  background: rgba(225, 6, 0, 0.22);
+  border-color: var(--ms-red);
+  color: #ffffff;
+}
+
+.pilot-nick-btn.logged-out {
+  border-color: rgba(225, 6, 0, 0.55);
+  background: rgba(225, 6, 0, 0.16);
+}
+
+.pilot-nick-btn.logged-out .pilot-nick-dot {
+  background: #f5b700;
+}
+
 @media (max-width: 960px) {
   .menu-header {
     padding: 0 18px;

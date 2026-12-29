@@ -7,6 +7,7 @@ import { RaceRoom } from './rooms/RaceRoom.js';
 import type { RaceRoomMetadata } from './rooms/RaceRoom.js';
 import { getLeaderboard, registerPlayer, submitLap } from './leaderboard.js';
 import type { SubmitLapPayload } from './leaderboard.js';
+import { loginUser, registerUser, updateUserPrefs, verifyToken } from './auth.js';
 
 const PORT = Number(process.env.PORT || 2567);
 const STARTED_AT = Date.now();
@@ -113,19 +114,66 @@ app.get('/api/rooms/:code', async (req, res) => {
   }
 });
 
+function extractBearerToken(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match ? match[1].trim() : null;
+}
+
 app.post('/api/auth/register', (req, res) => {
-  const body = (req.body ?? {}) as { nickname?: unknown };
-  const result = registerPlayer(body.nickname);
+  const body = (req.body ?? {}) as { nickname?: unknown; password?: unknown };
+  const result = registerUser(body.nickname, body.password);
   if (!result.ok) {
-    res.status(400).json({ ok: false, error: result.error });
+    res.status(result.status).json({ ok: false, error: result.error });
     return;
   }
-  res.json({
+  registerPlayer(result.user.nickname);
+  res.status(200).json({
     ok: true,
-    nickname: result.player.nickname,
-    player: result.player,
-    isNew: result.isNew,
+    token: result.token,
+    nickname: result.user.nickname,
+    user: result.user,
   });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const body = (req.body ?? {}) as { nickname?: unknown; password?: unknown };
+  const result = loginUser(body.nickname, body.password);
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, error: result.error });
+    return;
+  }
+  res.status(200).json({
+    ok: true,
+    token: result.token,
+    nickname: result.user.nickname,
+    user: result.user,
+  });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const user = verifyToken(extractBearerToken(req));
+  if (!user) {
+    res.status(401).json({ ok: false, error: 'Oturum geçersiz veya süresi dolmuş.' });
+    return;
+  }
+  res.status(200).json({ ok: true, user });
+});
+
+app.put('/api/auth/prefs', (req, res) => {
+  const user = verifyToken(extractBearerToken(req));
+  if (!user) {
+    res.status(401).json({ ok: false, error: 'Oturum geçersiz veya süresi dolmuş.' });
+    return;
+  }
+  const body = (req.body ?? {}) as { prefs?: unknown };
+  const updated = updateUserPrefs(user.nickname, body.prefs);
+  if (!updated.ok) {
+    res.status(updated.status).json({ ok: false, error: updated.error });
+    return;
+  }
+  res.status(200).json({ ok: true, prefs: updated.prefs });
 });
 
 app.post('/api/leaderboard/submit', (req, res) => {
