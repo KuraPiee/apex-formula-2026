@@ -124,6 +124,12 @@ function mapPoint(
   };
 }
 
+const DEFAULT_SERVER_URL =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'ws://localhost:2567'
+    : 'wss://apex-formula-2026-server.onrender.com';
+
 type MenuTab = 'yaris' | 'pistler' | 'garaj' | 'siralama' | 'coklu' | 'ayarlar';
 
 export class MainMenu {
@@ -166,7 +172,7 @@ export class MainMenu {
 
   // Multiplayer form state
   private mpPlayerName = 'Pilot';
-  private mpServerUrl = 'ws://localhost:2567';
+  private mpServerUrl = DEFAULT_SERVER_URL;
   private mpJoinCode = '';
   private mpStatusText = '';
   private mpStatusOk = false;
@@ -270,7 +276,7 @@ export class MainMenu {
   }
 
   public getServerUrl(): string {
-    return this.mpServerUrl.trim() || 'ws://localhost:2567';
+    return this.mpServerUrl.trim() || DEFAULT_SERVER_URL;
   }
 
   public getCircuitFeatureById(id: string): GeoJsonCircuitFeature | undefined {
@@ -1111,7 +1117,7 @@ export class MainMenu {
               </div>
               <button class="mp-btn primary" id="mp-host-btn" ${this.mpBusy ? 'disabled' : ''}>ODA KUR (HOST CO-OP)</button>
               <div class="ms-device-note">
-                Yerel sunucuyu başlatmak için terminalde <b>npm run dev:server</b> çalıştırın (varsayılan: ws://localhost:2567).
+                Varsayılan sunucu: <b>${DEFAULT_SERVER_URL}</b>${DEFAULT_SERVER_URL.includes('localhost') ? ' (yerel: <b>npm run dev:server</b>)' : ' (ilk istekte uyanması 20–40 sn sürebilir)'}.
               </div>
               ${this.mpStatusText ? `<div class="mp-status-note ${this.mpStatusOk ? 'ok' : ''}">${this.mpStatusText}</div>` : ''}
             </div>
