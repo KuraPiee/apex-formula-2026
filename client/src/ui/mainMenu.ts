@@ -1,0 +1,1567 @@
+import {
+  type AeroZone,
+  CIRCUIT_HORIZONTAL_SCALE,
+  type CircuitBiome,
+  FICTIONAL_TEAMS,
+  type GeoJsonCircuitCollection,
+  type GeoJsonCircuitFeature,
+  type TeamSpec,
+  VEHICLE_CLASSES,
+  type VehicleClassId,
+  buildCircuitFromGeoJson,
+  getCircuitProfile,
+} from '@apex/shared';
+import type { InputManager } from '../input/inputManager.js';
+import {
+  ACTION_LABELS_TR,
+  BINDABLE_ACTIONS,
+  type BindableAction,
+  formatKeyCode,
+} from '../input/keyBindings.js';
+import {
+  type LeaderboardEntry,
+  fetchLeaderboard,
+  getSavedNickname,
+  registerNickname,
+  saveNickname,
+} from '../net/leaderboardClient.js';
+import type { MultiplayerClient, RoomStateSnapshot } from '../net/multiplayerClient.js';
+import { AI_DIFFICULTY_LABELS_TR, type AiDifficulty } from '../race/aiDriver.js';
+import {
+  SESSION_MODE_LABELS_TR,
+  type SessionMode,
+  type StandingEntry,
+  formatLapTime,
+} from '../race/raceManager.js';
+import type { TireCompound } from '../render/proceduralCarMesh.js';
+import type { GraphicsQuality, WeatherPreset } from '../render/sceneManager.js';
+
+export interface RaceLaunchConfig {
+  feature: GeoJsonCircuitFeature;
+  circuitId: string;
+  vehicleClass: VehicleClassId;
+  team: TeamSpec;
+  tireCompound: TireCompound;
+  weather: WeatherPreset;
+  sessionMode: SessionMode;
+  lapCount: number;
+  aiDifficulty: AiDifficulty;
+  aiCount?: number;
+  damageEnabled?: boolean;
+  penaltiesEnabled?: boolean;
+  tireWearEnabled?: boolean;
+  quality: GraphicsQuality;
+  masterVolume: number;
+  isMultiplayer?: boolean;
+}
+
+export interface MainMenuCallbacks {
+  onSelectVehicleClass: (classId: VehicleClassId) => void;
+  onSelectTeam: (team: TeamSpec) => void;
+  onSelectTireCompound: (compound: TireCompound) => void;
+  onSelectQuality: (quality: GraphicsQuality) => void;
+  onChangeVolume: (volume: number) => void;
+  onStartRace: (config: RaceLaunchConfig) => void;
+  onResume: () => void;
+  onRestart: () => void;
+  onStartReplay: () => void;
+  onReturnToMenu: () => void;
+}
+
+interface CircuitPreviewGeometry {
+  svgPath: string;
+  startPoint: { x: number; y: number };
+  aeroPaths: string[];
+  sectorTicks: Array<{ label: string; x: number; y: number }>;
+}
+
+interface CircuitListEntry {
+  feature: GeoJsonCircuitFeature;
+  id: string;
+  nameTr: string;
+  countryTr: string;
+  biome: CircuitBiome;
+  lengthMeters: number;
+  turns: number;
+  featured: boolean;
+  recommendedWeather: WeatherPreset;
+}
+
+const BIOME_LABELS_TR: Record<CircuitBiome, string> = {
+  park: 'Park',
+  mountain: 'Dağ',
+  city: 'Şehir',
+  desert: 'Çöl',
+  coastal: 'Sahil',
+};
+
+const WEATHER_LABELS_TR: Record<WeatherPreset, string> = {
+  day: 'Gündüz',
+  sunset: 'Gün Batımı',
+  night: 'Gece',
+  rain: 'Yağmur',
+};
+
+const WEATHER_SHORT_TR: Record<WeatherPreset, string> = {
+  day: 'Gündüz',
+  sunset: 'Batım',
+  night: 'Gece',
+  rain: 'Yağmur',
+};
+
+function mapPoint(
+  x: number,
+  z: number,
+  minX: number,
+  minZ: number,
+  maxSpan: number,
+  offX: number,
+  offZ: number,
+): { x: number; y: number } {
+  return {
+    x: 8 + ((x - minX + offX) / maxSpan) * 84,
+    y: 8 + ((z - minZ + offZ) / maxSpan) * 84,
+  };
+}
+
+type MenuTab = 'yaris' | 'pistler' | 'garaj' | 'siralama' | 'coklu' | 'ayarlar';
+
+export class MainMenu {
+  private readonly menuRoot: HTMLElement;
+  private readonly pauseRoot: HTMLElement;
+  private readonly finishRoot: HTMLElement;
+  private readonly inputManager: InputManager;
+  private readonly mpClient: MultiplayerClient;
+  private readonly callbacks: MainMenuCallbacks;
+
+  private circuits: CircuitListEntry[] = [];
+  private readonly previewCache = new Map<string, CircuitPreviewGeometry>();
+  private activeTab: MenuTab = 'yaris';
+  private searchQuery = '';
+
+  private selectedCircuitId = 'tr-2005';
+  private selectedVehicleClass: VehicleClassId = 'af26';
+  private selectedTeam: TeamSpec;
+  private selectedTireCompound: TireCompound = 'soft';
+  private selectedWeather: WeatherPreset = 'sunset';
+  private selectedSession: SessionMode = 'race';
+  private selectedLapCount = 3;
+  private selectedDifficulty: AiDifficulty = 'normal';
+  private selectedQuality: GraphicsQuality;
+  private masterVolume = 0.7;
+
+  // Nickname & Leaderboard state
+  private nickname: string;
+  private nickModalEl!: HTMLElement;
+  private nickPillBtnEl!: HTMLButtonElement;
+  private lbCircuitId = 'tr-2005';
+  private lbVehicleClass: VehicleClassId = 'af26';
+  private lbEntries: LeaderboardEntry[] = [];
+  private lbSource: 'server' | 'local' = 'local';
+  private lbLoading = false;
+
+  // Custom key rebinding capture state
+  private listeningAction: BindableAction | null = null;
+  private keyCaptureHandler: ((ev: KeyboardEvent) => void) | null = null;
+
+  // Multiplayer form state
+  private mpPlayerName = 'Pilot';
+  private mpServerUrl = 'ws://localhost:2567';
+  private mpJoinCode = '';
+  private mpStatusText = '';
+  private mpStatusOk = false;
+  private mpBusy = false;
+  private mpSnapshot: RoomStateSnapshot | null = null;
+  private mpReady = false;
+  private mpLastAiCount = 4;
+
+  private stageEl!: HTMLElement;
+  private footerEl!: HTMLElement;
+  private circuitCountEl!: HTMLElement;
+  private deviceRefreshTimer: number | null = null;
+
+  constructor(
+    menuRoot: HTMLElement,
+    pauseRoot: HTMLElement,
+    finishRoot: HTMLElement,
+    inputManager: InputManager,
+    mpClient: MultiplayerClient,
+    callbacks: MainMenuCallbacks,
+    initialTeam: TeamSpec,
+    initialQuality: GraphicsQuality,
+    initialVolume = 0.7,
+  ) {
+    this.menuRoot = menuRoot;
+    this.pauseRoot = pauseRoot;
+    this.finishRoot = finishRoot;
+    this.inputManager = inputManager;
+    this.mpClient = mpClient;
+    this.callbacks = callbacks;
+    this.selectedTeam = initialTeam;
+    this.selectedQuality = initialQuality;
+    this.masterVolume = initialVolume;
+    this.nickname = getSavedNickname() ?? 'Pilot';
+    this.mpPlayerName = this.nickname;
+
+    this.mpClient.onStateChange((snap) => {
+      this.mpSnapshot = snap;
+      if (this.activeTab === 'coklu' && !this.menuRoot.classList.contains('hidden')) {
+        this.renderMultiplayerTab();
+      }
+    });
+    this.mpClient.onDisconnected((reason) => {
+      this.mpSnapshot = null;
+      this.mpReady = false;
+      this.mpStatusText = `Bağlantı kesildi: ${reason}`;
+      this.mpStatusOk = false;
+      if (this.activeTab === 'coklu' && !this.menuRoot.classList.contains('hidden')) {
+        this.renderMultiplayerTab();
+      }
+    });
+
+    this.buildMenuShell();
+    this.buildPauseDom();
+  }
+
+  public async loadCircuits(): Promise<void> {
+    const resp = await fetch(`${import.meta.env.BASE_URL}data/circuits.geojson`);
+    if (!resp.ok) {
+      throw new Error(`circuits.geojson yüklenemedi (HTTP ${resp.status})`);
+    }
+    const data = (await resp.json()) as GeoJsonCircuitCollection;
+
+    const entries: CircuitListEntry[] = data.features.map((f) => {
+      const p = f.properties;
+      const profile = getCircuitProfile(p.id, p.Name, p.Location);
+      const scaledLen = Math.round((p.length ?? 5000) * CIRCUIT_HORIZONTAL_SCALE);
+      return {
+        feature: f,
+        id: p.id,
+        nameTr: profile.displayNameTr,
+        countryTr: profile.countryTr,
+        biome: profile.biome,
+        lengthMeters: scaledLen,
+        turns: profile.turnsApprox,
+        featured: Boolean(profile.featured),
+        recommendedWeather: profile.recommendedWeather,
+      };
+    });
+
+    entries.sort((a, b) => {
+      if (a.featured !== b.featured) return a.featured ? -1 : 1;
+      return a.nameTr.localeCompare(b.nameTr, 'tr');
+    });
+
+    this.circuits = entries;
+    const defaultCircuit =
+      entries.find((c) => c.id === 'tr-2005') ?? entries.find((c) => c.id === 'it-1922') ?? entries[0];
+    if (defaultCircuit) {
+      this.selectedCircuitId = defaultCircuit.id;
+      this.lbCircuitId = defaultCircuit.id;
+      this.selectedWeather = defaultCircuit.recommendedWeather;
+    }
+
+    this.circuitCountEl.textContent = String(this.circuits.length);
+    this.renderView();
+  }
+
+  public getNickname(): string {
+    return this.nickname;
+  }
+
+  public getServerUrl(): string {
+    return this.mpServerUrl.trim() || 'ws://localhost:2567';
+  }
+
+  public getCircuitFeatureById(id: string): GeoJsonCircuitFeature | undefined {
+    return this.circuits.find((c) => c.id === id)?.feature;
+  }
+
+  public getDefaultFeature(): GeoJsonCircuitFeature | null {
+    return this.getSelectedCircuit()?.feature ?? this.circuits[0]?.feature ?? null;
+  }
+
+  public getSelectedConfig(): RaceLaunchConfig | null {
+    const c = this.getSelectedCircuit();
+    if (!c) return null;
+    return {
+      feature: c.feature,
+      circuitId: c.id,
+      vehicleClass: this.selectedVehicleClass,
+      team: this.selectedTeam,
+      tireCompound: this.selectedTireCompound,
+      weather: this.selectedWeather,
+      sessionMode: this.selectedSession,
+      lapCount: this.selectedLapCount,
+      aiDifficulty: this.selectedDifficulty,
+      quality: this.selectedQuality,
+      masterVolume: this.masterVolume,
+    };
+  }
+
+  public showMenu(): void {
+    this.pauseRoot.classList.add('hidden');
+    this.finishRoot.classList.add('hidden');
+    this.cancelKeyCapture();
+    this.activeTab = 'yaris';
+    this.syncTabButtons();
+    this.menuRoot.classList.remove('hidden');
+    this.renderView();
+
+    if (this.deviceRefreshTimer === null) {
+      this.deviceRefreshTimer = window.setInterval(() => {
+        const el = this.menuRoot.querySelector('#ms-pad-status');
+        if (el) {
+          const pad = this.inputManager.getConnectedGamepadName();
+          el.textContent = pad
+            ? `Bağlı kontrolcü: ${pad}`
+            : 'Klavye hazır • Gamepad veya direksiyon bağlı değil.';
+        }
+      }, 1200);
+    }
+  }
+
+  public hideMenu(): void {
+    this.cancelKeyCapture();
+    this.menuRoot.classList.add('hidden');
+    if (this.deviceRefreshTimer !== null) {
+      window.clearInterval(this.deviceRefreshTimer);
+      this.deviceRefreshTimer = null;
+    }
+  }
+
+  public setPaused(paused: boolean, subtitle?: string, canReplay = false): void {
+    if (paused) {
+      const sub = this.pauseRoot.querySelector('#pause-subtitle');
+      if (sub && subtitle) sub.textContent = subtitle;
+      const repBtn = this.pauseRoot.querySelector<HTMLButtonElement>('#pause-replay-btn');
+      if (repBtn) repBtn.disabled = !canReplay;
+      const vol = this.pauseRoot.querySelector<HTMLInputElement>('#pause-vol-slider');
+      if (vol) vol.value = String(this.masterVolume);
+      const volTxt = this.pauseRoot.querySelector('#pause-vol-pct');
+      if (volTxt) volTxt.textContent = `%${Math.round(this.masterVolume * 100)}`;
+      this.syncPauseAssistButtons();
+      this.pauseRoot.classList.remove('hidden');
+    } else {
+      this.pauseRoot.classList.add('hidden');
+    }
+  }
+
+  public showFinishSummary(
+    circuitName: string,
+    standings: StandingEntry[],
+    bestLapSec: number | null,
+    totalTimeSec: number,
+  ): void {
+    const playerStanding = standings.find((s) => s.isPlayer);
+    const rows = standings
+      .map(
+        (s) => `
+      <tr class="${s.isPlayer ? 'player-row' : ''}">
+        <td>P${s.position}</td>
+        <td><span style="display:inline-block;width:4px;height:12px;background:${s.teamColor};transform:skewX(-12deg);margin-right:8px;vertical-align:middle;"></span>${s.name}${s.penaltiesSec > 0 ? ` <span style="color:#ef4444;font-size:10px;font-weight:800;">+${s.penaltiesSec}s</span>` : ''}</td>
+        <td>${s.teamName}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums;">${s.gapText}</td>
+      </tr>`,
+      )
+      .join('');
+
+    this.finishRoot.innerHTML = `
+      <div class="finish-card">
+        <div>
+          <div class="finish-title">YARIŞ SONUCU</div>
+          <div class="finish-sub">${circuitName} • P${playerStanding?.position ?? 1} • EN İYİ ${formatLapTime(bestLapSec)} • TOPLAM ${formatLapTime(totalTimeSec)}</div>
+        </div>
+        <table class="finish-table">
+          <thead>
+            <tr><th>Sıra</th><th>Pilot</th><th>Takım</th><th style="text-align:right;">Fark</th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <div class="finish-actions">
+          <button class="pause-btn" id="finish-replay-btn">TEKRAR İZLE (REPLAY)</button>
+          <button class="pause-btn primary" id="finish-restart-btn">Yeniden Başlat</button>
+          <button class="pause-btn" id="finish-menu-btn">Ana Menü</button>
+        </div>
+      </div>
+    `;
+
+    this.finishRoot.querySelector('#finish-replay-btn')!.addEventListener('click', () => {
+      this.finishRoot.classList.add('hidden');
+      this.callbacks.onStartReplay();
+    });
+    this.finishRoot.querySelector('#finish-restart-btn')!.addEventListener('click', () => {
+      this.finishRoot.classList.add('hidden');
+      this.callbacks.onRestart();
+    });
+    this.finishRoot.querySelector('#finish-menu-btn')!.addEventListener('click', () => {
+      this.finishRoot.classList.add('hidden');
+      this.callbacks.onReturnToMenu();
+    });
+
+    this.finishRoot.classList.remove('hidden');
+  }
+
+  public hideFinishSummary(): void {
+    this.finishRoot.classList.add('hidden');
+  }
+
+  private getSelectedCircuit(): CircuitListEntry | undefined {
+    return this.circuits.find((c) => c.id === this.selectedCircuitId) ?? this.circuits[0];
+  }
+
+  private getVehicleClassMeta(id: VehicleClassId) {
+    return VEHICLE_CLASSES.find((v) => v.id === id) ?? VEHICLE_CLASSES[0];
+  }
+
+  private getPreviewGeometry(entry: CircuitListEntry): CircuitPreviewGeometry {
+    const cached = this.previewCache.get(entry.id);
+    if (cached) return cached;
+
+    const built = buildCircuitFromGeoJson(entry.feature, 12);
+    const b = built.bounds;
+    const spanX = Math.max(b.maxX - b.minX, 1);
+    const spanZ = Math.max(b.maxZ - b.minZ, 1);
+    const maxSpan = Math.max(spanX, spanZ);
+    const offX = (maxSpan - spanX) * 0.5;
+    const offZ = (maxSpan - spanZ) * 0.5;
+
+    const samples = built.samples;
+    const n = samples.length;
+    const step = Math.max(1, Math.floor(n / 180));
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i < n; i += step) {
+      pts.push(mapPoint(samples[i].pos.x, samples[i].pos.z, b.minX, b.minZ, maxSpan, offX, offZ));
+    }
+    const svgPath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ') + ' Z';
+    const startPoint = mapPoint(samples[0].pos.x, samples[0].pos.z, b.minX, b.minZ, maxSpan, offX, offZ);
+
+    // Emerald-green Aero / DRS zone paths
+    const aeroPaths: string[] = [];
+    const zones: AeroZone[] = built.aeroZones ?? [];
+    for (const z of zones) {
+      const seg: string[] = [];
+      let idx = z.startIndex % n;
+      const end = z.endIndex % n;
+      let safety = 0;
+      while (safety++ < n) {
+        const p = mapPoint(samples[idx].pos.x, samples[idx].pos.z, b.minX, b.minZ, maxSpan, offX, offZ);
+        seg.push(`${seg.length === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+        if (idx === end) break;
+        idx = (idx + 1) % n;
+      }
+      if (seg.length > 1) aeroPaths.push(seg.join(' '));
+    }
+
+    // Sector ticks (S1, S2, S3)
+    const s1Idx = Math.floor(n * 0.333) % n;
+    const s2Idx = Math.floor(n * 0.666) % n;
+    const pS1 = mapPoint(samples[s1Idx].pos.x, samples[s1Idx].pos.z, b.minX, b.minZ, maxSpan, offX, offZ);
+    const pS2 = mapPoint(samples[s2Idx].pos.x, samples[s2Idx].pos.z, b.minX, b.minZ, maxSpan, offX, offZ);
+    const sectorTicks = [
+      { label: 'S1', x: startPoint.x, y: startPoint.y },
+      { label: 'S2', x: pS1.x, y: pS1.y },
+      { label: 'S3', x: pS2.x, y: pS2.y },
+    ];
+
+    const geom: CircuitPreviewGeometry = { svgPath, startPoint, aeroPaths, sectorTicks };
+    this.previewCache.set(entry.id, geom);
+    return geom;
+  }
+
+  private cancelKeyCapture(): void {
+    if (this.keyCaptureHandler) {
+      window.removeEventListener('keydown', this.keyCaptureHandler, true);
+      this.keyCaptureHandler = null;
+    }
+    this.listeningAction = null;
+    this.inputManager.setRebindingActive(false);
+  }
+
+  private buildMenuShell(): void {
+    this.menuRoot.innerHTML = `
+      <header class="menu-header menu-interactive">
+        <div class="menu-brand-lockup">
+          <div class="menu-title">APEX FORMULA <span class="brand-slash">/</span> <span class="brand-yr">26</span></div>
+        </div>
+        <div class="nav-right-group">
+          <nav class="menu-header-tabs">
+            <button class="menu-tab-btn active" data-tab="yaris">YARIŞ</button>
+            <button class="menu-tab-btn" data-tab="pistler">PİSTLER <span class="menu-tab-count" id="nav-circuit-count">40</span></button>
+            <button class="menu-tab-btn" data-tab="garaj">GARAJ &amp; MOTOR</button>
+            <button class="menu-tab-btn" data-tab="siralama">SIRALAMA</button>
+            <button class="menu-tab-btn" data-tab="coklu">ÇOK OYUNCULU</button>
+            <button class="menu-tab-btn" data-tab="ayarlar">AYARLAR</button>
+          </nav>
+          <button class="pilot-nick-btn" id="pilot-nick-btn" title="Pilot Profili / Nickname">
+            <span class="pilot-nick-dot"></span>
+            <span id="pilot-nick-label">${this.nickname}</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="menu-stage" id="menu-stage"></div>
+      <div class="menu-footer-hero menu-interactive" id="menu-footer-hero"></div>
+      <div class="nick-modal-backdrop hidden menu-interactive" id="nick-modal"></div>
+    `;
+
+    this.stageEl = this.menuRoot.querySelector('#menu-stage')!;
+    this.footerEl = this.menuRoot.querySelector('#menu-footer-hero')!;
+    this.circuitCountEl = this.menuRoot.querySelector('#nav-circuit-count')!;
+    this.nickPillBtnEl = this.menuRoot.querySelector('#pilot-nick-btn')!;
+    this.nickModalEl = this.menuRoot.querySelector('#nick-modal')!;
+
+    this.nickPillBtnEl.addEventListener('click', () => this.openNicknameModal());
+
+    this.menuRoot.querySelectorAll<HTMLButtonElement>('.menu-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cancelKeyCapture();
+        this.activeTab = btn.dataset.tab as MenuTab;
+        this.syncTabButtons();
+        this.renderView();
+      });
+    });
+  }
+
+  private syncTabButtons(): void {
+    this.menuRoot.querySelectorAll<HTMLButtonElement>('.menu-tab-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === this.activeTab);
+    });
+    this.menuRoot.classList.toggle(
+      'menu-panel-open',
+      this.activeTab === 'pistler' ||
+        this.activeTab === 'ayarlar' ||
+        this.activeTab === 'coklu' ||
+        this.activeTab === 'siralama',
+    );
+  }
+
+  private buildPauseDom(): void {
+    this.pauseRoot.innerHTML = `
+      <div class="pause-card">
+        <div class="pause-title">DURAKLATILDI</div>
+        <div class="pause-sub" id="pause-subtitle">APEX FORMULA 26</div>
+        <button class="pause-btn primary" id="pause-resume-btn">Devam Et</button>
+        <button class="pause-btn" id="pause-replay-btn">Tekrar İzle (Replay)</button>
+        <button class="pause-btn" id="pause-restart-btn">Yeniden Başlat</button>
+        <button class="pause-btn" id="pause-menu-btn">Ana Menü</button>
+
+        <div class="pause-quick-controls">
+          <div class="pause-ctrl-row">
+            <span>Ana Ses (<b id="pause-vol-pct">%70</b>)</span>
+            <input type="range" id="pause-vol-slider" min="0" max="1" step="0.05" value="${this.masterVolume}" />
+          </div>
+          <div class="pause-ctrl-row">
+            <span>Sürüş Yardımları</span>
+            <div style="display:flex;gap:5px;">
+              <button class="pause-mini-btn active" id="pause-abs-btn">ABS</button>
+              <button class="pause-mini-btn active" id="pause-tc-btn">TC</button>
+              <button class="pause-mini-btn active" id="pause-shift-btn">OTO</button>
+            </div>
+          </div>
+          <div class="pause-hotkeys">
+            <b>W/S</b> Gaz-Fren · <b>A/D</b> Direksiyon · <b>C</b> Kamera · <b>R</b> Onar/Sıfırla · <b>F</b> Aero · <b>G</b> Geçiş/Atak · <b>T</b> TC · <b>Y</b> ABS · <b>M</b> Vites
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.pauseRoot.querySelector('#pause-resume-btn')!.addEventListener('click', () => this.callbacks.onResume());
+    this.pauseRoot.querySelector('#pause-replay-btn')!.addEventListener('click', () => this.callbacks.onStartReplay());
+    this.pauseRoot.querySelector('#pause-restart-btn')!.addEventListener('click', () => this.callbacks.onRestart());
+    this.pauseRoot.querySelector('#pause-menu-btn')!.addEventListener('click', () => this.callbacks.onReturnToMenu());
+
+    const volSlider = this.pauseRoot.querySelector<HTMLInputElement>('#pause-vol-slider')!;
+    const volPct = this.pauseRoot.querySelector('#pause-vol-pct')!;
+    volSlider.addEventListener('input', () => {
+      this.masterVolume = parseFloat(volSlider.value);
+      volPct.textContent = `%${Math.round(this.masterVolume * 100)}`;
+      this.callbacks.onChangeVolume(this.masterVolume);
+    });
+
+    this.pauseRoot.querySelector('#pause-abs-btn')!.addEventListener('click', () => {
+      this.inputManager.toggleAbs();
+      this.syncPauseAssistButtons();
+    });
+    this.pauseRoot.querySelector('#pause-tc-btn')!.addEventListener('click', () => {
+      this.inputManager.toggleTc();
+      this.syncPauseAssistButtons();
+    });
+    this.pauseRoot.querySelector('#pause-shift-btn')!.addEventListener('click', () => {
+      this.inputManager.toggleAutoShift();
+      this.syncPauseAssistButtons();
+    });
+  }
+
+  private syncPauseAssistButtons(): void {
+    const a = this.inputManager.getAssists();
+    this.pauseRoot.querySelector('#pause-abs-btn')?.classList.toggle('active', a.absEnabled);
+    this.pauseRoot.querySelector('#pause-tc-btn')?.classList.toggle('active', a.tcEnabled);
+    this.pauseRoot.querySelector('#pause-shift-btn')?.classList.toggle('active', a.autoShift);
+  }
+
+  private renderView(): void {
+    const c = this.getSelectedCircuit();
+    const vc = this.getVehicleClassMeta(this.selectedVehicleClass);
+
+    if (this.activeTab === 'yaris') {
+      this.stageEl.innerHTML = '';
+      this.footerEl.classList.remove('hidden');
+      this.renderHeroFooter(c, vc);
+      return;
+    }
+
+    if (this.activeTab === 'pistler') {
+      // Hide bottom hero block completely so huge centered SVG track map never overlaps!
+      this.footerEl.classList.add('hidden');
+      this.renderTracksShowcase(c);
+      return;
+    }
+
+    if (this.activeTab === 'garaj') {
+      this.footerEl.classList.add('hidden');
+      this.renderGarageDock();
+      return;
+    }
+
+    if (this.activeTab === 'siralama') {
+      this.footerEl.classList.add('hidden');
+      this.renderLeaderboardTab();
+      void this.refreshLeaderboard();
+      return;
+    }
+
+    if (this.activeTab === 'coklu') {
+      this.footerEl.classList.add('hidden');
+      this.renderMultiplayerTab();
+      return;
+    }
+
+    // Ayarlar
+    this.footerEl.classList.add('hidden');
+    this.renderSettingsAndKeybinds();
+  }
+
+  private renderHeroFooter(c: CircuitListEntry | undefined, vc: (typeof VEHICLE_CLASSES)[number]): void {
+    const modes: SessionMode[] = ['practice', 'qualifying', 'race'];
+    const laps = [3, 5, 10, 20];
+    const diffs: AiDifficulty[] = ['easy', 'normal', 'hard'];
+    const weathers: WeatherPreset[] = ['day', 'sunset', 'night', 'rain'];
+
+    const ctaLabel = this.selectedSession === 'race' ? 'YARIŞA BAŞLA' : 'PİSTE ÇIK';
+    const ctaSub =
+      this.selectedSession === 'race'
+        ? `${c?.nameTr ?? '-'} · ${this.selectedLapCount} TUR · ${AI_DIFFICULTY_LABELS_TR[this.selectedDifficulty]}`
+        : `${c?.nameTr ?? '-'} · ${SESSION_MODE_LABELS_TR[this.selectedSession]}`;
+
+    this.footerEl.innerHTML = `
+      <div class="hero-left">
+        <div class="hero-eyebrow">
+          <span class="hero-eyebrow-bar"></span>
+          <span>${c?.countryTr ?? 'TÜRKİYE'} • ${c ? BIOME_LABELS_TR[c.biome] : 'PİST'}</span>
+        </div>
+        <div class="hero-circuit-name">${c?.nameTr ?? 'İSTANBUL PARK'}</div>
+        <div class="hero-meta-line">
+          <span>${c ? (c.lengthMeters / 1000).toFixed(2) : '0.00'} KM</span>
+          <span class="hero-sep"></span>
+          <span>${c?.turns ?? 14} VİRAJ</span>
+          <span class="hero-sep"></span>
+          <span>${WEATHER_LABELS_TR[this.selectedWeather]}</span>
+          <span class="hero-sep"></span>
+          <span style="color:${vc.accentHex};">${vc.nameTr}</span>
+          <span class="hero-sep"></span>
+          <span class="hero-team-pill">
+            <span class="hero-team-slash" style="background:${this.selectedTeam.primaryColor};"></span>
+            ${this.selectedTeam.name}
+          </span>
+        </div>
+
+        <div class="hero-controls-strip">
+          <div class="inline-seg-group">
+            ${modes.map((m) => `<button class="seg-btn ${this.selectedSession === m ? 'active' : ''}" data-mode="${m}">${SESSION_MODE_LABELS_TR[m]}</button>`).join('')}
+          </div>
+          ${
+            this.selectedSession === 'race'
+              ? `<div class="inline-seg-group">
+                  ${laps.map((l) => `<button class="seg-btn ${this.selectedLapCount === l ? 'active' : ''}" data-laps="${l}">${l}T</button>`).join('')}
+                </div>
+                <div class="inline-seg-group">
+                  ${diffs.map((d) => `<button class="seg-btn ${this.selectedDifficulty === d ? 'active' : ''}" data-diff="${d}">${AI_DIFFICULTY_LABELS_TR[d]}</button>`).join('')}
+                </div>`
+              : ''
+          }
+          <div class="inline-seg-group">
+            ${weathers.map((w) => `<button class="seg-btn ${this.selectedWeather === w ? 'active' : ''}" data-weather="${w}">${WEATHER_SHORT_TR[w]}</button>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-cta-wrap">
+        <button class="menu-cta-btn" id="menu-cta-btn"><span>${ctaLabel}</span></button>
+        <div class="cta-sub-meta">${ctaSub}</div>
+      </div>
+    `;
+
+    this.footerEl.querySelector('#menu-cta-btn')!.addEventListener('click', () => {
+      const cfg = this.getSelectedConfig();
+      if (cfg) this.callbacks.onStartRace(cfg);
+    });
+    this.footerEl.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedSession = b.dataset.mode as SessionMode;
+        this.renderView();
+      });
+    });
+    this.footerEl.querySelectorAll<HTMLButtonElement>('[data-laps]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedLapCount = parseInt(b.dataset.laps!, 10);
+        this.renderView();
+      });
+    });
+    this.footerEl.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedDifficulty = b.dataset.diff as AiDifficulty;
+        this.renderView();
+      });
+    });
+    this.footerEl.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedWeather = b.dataset.weather as WeatherPreset;
+        this.renderView();
+      });
+    });
+  }
+
+  private renderTracksShowcase(c: CircuitListEntry | undefined): void {
+    const q = this.searchQuery.trim().toLocaleLowerCase('tr');
+    const filtered = this.circuits.filter(
+      (item) =>
+        !q ||
+        item.nameTr.toLocaleLowerCase('tr').includes(q) ||
+        item.countryTr.toLocaleLowerCase('tr').includes(q) ||
+        item.id.toLowerCase().includes(q),
+    );
+
+    const rowsHtml = filtered
+      .map(
+        (item) => `
+      <button class="track-row ${item.id === this.selectedCircuitId ? 'selected' : ''}" data-circuit-id="${item.id}">
+        <div>
+          <div class="track-row-name">${item.featured ? '<span class="featured-mark">●</span>' : ''}${item.nameTr}</div>
+          <div class="track-row-meta">${item.countryTr} · ${(item.lengthMeters / 1000).toFixed(2)} KM · ${item.turns} Viraj</div>
+        </div>
+        <span class="track-row-biome">${BIOME_LABELS_TR[item.biome]}</span>
+      </button>`,
+      )
+      .join('');
+
+    const geom = c ? this.getPreviewGeometry(c) : null;
+    const aeroSvg = geom
+      ? geom.aeroPaths
+          .map(
+            (d) =>
+              `<path d="${d}" fill="none" stroke="#10b981" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round" opacity="0.92" />`,
+          )
+          .join('')
+      : '';
+    const ticksSvg = geom
+      ? geom.sectorTicks
+          .map(
+            (t) =>
+              `<g><circle cx="${t.x.toFixed(1)}" cy="${t.y.toFixed(1)}" r="2.2" fill="#f8fafc" stroke="#0b0c0e" stroke-width="0.9" /><text x="${(t.x + 3.2).toFixed(1)}" y="${(t.y - 2.6).toFixed(1)}" fill="#e5e7eb" font-size="3.8" font-weight="700" font-family="Barlow Condensed, sans-serif">${t.label}</text></g>`,
+          )
+          .join('')
+      : '';
+
+    this.stageEl.innerHTML = `
+      <div class="tracks-layout">
+        <div class="ms-drawer-left menu-interactive">
+          <div class="ms-drawer-head">
+            <div class="ms-drawer-title">Pist Listesi</div>
+            <div class="ms-drawer-badge">${filtered.length} / ${this.circuits.length}</div>
+          </div>
+          <div class="ms-search-wrap">
+            <input type="text" class="ms-search-input" id="ms-track-search" placeholder="Pist veya ülke ara..." value="${this.searchQuery.replace(/"/g, '&quot;')}" />
+          </div>
+          <div class="ms-scroll">
+            ${rowsHtml || '<div style="padding:18px;font-size:12px;color:#9ca3af;text-align:center;">Eşleşen pist bulunamadı.</div>'}
+          </div>
+        </div>
+
+        ${
+          c && geom
+            ? `
+        <div class="track-showcase menu-interactive">
+          <div class="track-showcase-head">
+            <div>
+              <div class="track-showcase-eyebrow">${c.countryTr} • ${BIOME_LABELS_TR[c.biome]} • ${WEATHER_LABELS_TR[this.selectedWeather]}</div>
+              <div class="track-showcase-name">${c.nameTr}</div>
+            </div>
+            <div class="track-showcase-legend">
+              <span><span class="legend-dot" style="background:#e10600;"></span>Start</span>
+              <span><span class="legend-dot" style="background:#10b981;"></span>Aero / DRS (${geom.aeroPaths.length})</span>
+            </div>
+          </div>
+
+          <div class="track-showcase-svg-wrap">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
+              <path d="${geom.svgPath}" fill="none" stroke="rgba(0,0,0,0.75)" stroke-width="5.6" stroke-linejoin="round" stroke-linecap="round" />
+              <path d="${geom.svgPath}" fill="none" stroke="#f1f5f9" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" />
+              ${aeroSvg}
+              ${ticksSvg}
+              <circle cx="${geom.startPoint.x.toFixed(1)}" cy="${geom.startPoint.y.toFixed(1)}" r="3.4" fill="#e10600" stroke="#ffffff" stroke-width="1.2" />
+            </svg>
+          </div>
+
+          <div class="track-showcase-footer">
+            <div class="track-showcase-stats">
+              <div>
+                <div class="float-stat-val">${(c.lengthMeters / 1000).toFixed(2)}</div>
+                <div class="float-stat-lbl">Kilometre</div>
+              </div>
+              <div>
+                <div class="float-stat-val">${c.turns}</div>
+                <div class="float-stat-lbl">Viraj</div>
+              </div>
+              <div>
+                <div class="float-stat-val">${BIOME_LABELS_TR[c.biome]}</div>
+                <div class="float-stat-lbl">Ortam</div>
+              </div>
+              <div>
+                <div class="float-stat-val" style="color:#10b981;">${geom.aeroPaths.length}</div>
+                <div class="float-stat-lbl">DRS Bölge</div>
+              </div>
+            </div>
+            <button class="menu-cta-btn" id="showcase-race-btn"><span>BU PİSTTE YARIŞ</span></button>
+          </div>
+        </div>`
+            : ''
+        }
+      </div>
+    `;
+
+    const searchInput = this.stageEl.querySelector<HTMLInputElement>('#ms-track-search')!;
+    searchInput.addEventListener('input', () => {
+      const pos = searchInput.selectionStart ?? searchInput.value.length;
+      this.searchQuery = searchInput.value;
+      this.renderTracksShowcase(this.getSelectedCircuit());
+      const next = this.stageEl.querySelector<HTMLInputElement>('#ms-track-search');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
+      }
+    });
+
+    this.stageEl.querySelectorAll<HTMLButtonElement>('[data-circuit-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedCircuitId = btn.dataset.circuitId!;
+        const sel = this.getSelectedCircuit();
+        if (sel) this.selectedWeather = sel.recommendedWeather;
+        this.renderTracksShowcase(sel);
+      });
+    });
+
+    this.stageEl.querySelector('#showcase-race-btn')?.addEventListener('click', () => {
+      const cfg = this.getSelectedConfig();
+      if (cfg) this.callbacks.onStartRace(cfg);
+    });
+  }
+
+  private renderGarageDock(): void {
+    const classCards = VEHICLE_CLASSES.map(
+      (vc) => `
+      <button class="garage-class-card ${vc.id === this.selectedVehicleClass ? 'selected' : ''}" data-class-id="${vc.id}" style="--class-accent:${vc.accentHex};">
+        <div class="gc-top">
+          <div class="gc-name">${vc.nameTr}</div>
+          <span class="gc-era">${vc.eraTr}</span>
+        </div>
+        <div class="gc-specs">${vc.powerLabelTr} · ${vc.maxRpmLabel} · ${vc.weightLabel} · ${vc.gearsLabel}</div>
+      </button>`,
+    ).join('');
+
+    const liveries = FICTIONAL_TEAMS.map(
+      (t) => `
+      <button class="livery-swatch ${t.id === this.selectedTeam.id ? 'selected' : ''}" data-team-id="${t.id}" title="${t.name}">
+        <span class="livery-bar" style="background:linear-gradient(180deg, ${t.primaryColor}, ${t.accentColor});"></span>
+        <span>${t.code}</span>
+      </button>`,
+    ).join('');
+
+    const compounds: Array<{ id: TireCompound; label: string; color: string }> = [
+      { id: 'soft', label: 'YUMUŞAK', color: '#e10600' },
+      { id: 'medium', label: 'ORTA', color: '#f5b700' },
+      { id: 'hard', label: 'SERT', color: '#e5e7eb' },
+      { id: 'wet', label: 'YAĞMUR', color: '#38bdf8' },
+    ];
+    const tireBtns = compounds
+      .map(
+        (cp) =>
+          `<button class="seg-btn ${this.selectedTireCompound === cp.id ? 'active' : ''}" data-tire="${cp.id}" style="border-bottom:2px solid ${cp.color};">${cp.label}</button>`,
+      )
+      .join('');
+
+    this.stageEl.innerHTML = `
+      <div class="garage-dock menu-interactive">
+        <div class="garage-row-top">${classCards}</div>
+        <div class="garage-row-bottom">
+          <div class="livery-strip">${liveries}</div>
+          <div class="inline-seg-group">${tireBtns}</div>
+          <button class="garage-mini-cta" id="garage-go-btn"><span>${this.selectedSession === 'race' ? 'YARIŞA BAŞLA' : 'PİSTE ÇIK'}</span></button>
+        </div>
+      </div>
+    `;
+
+    this.stageEl.querySelectorAll<HTMLButtonElement>('[data-tire]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const comp = btn.dataset.tire as TireCompound;
+        this.selectedTireCompound = comp;
+        this.callbacks.onSelectTireCompound(comp);
+        this.renderGarageDock();
+      });
+    });
+
+    this.stageEl.querySelectorAll<HTMLButtonElement>('[data-class-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const classId = btn.dataset.classId as VehicleClassId;
+        if (this.selectedVehicleClass !== classId) {
+          this.selectedVehicleClass = classId;
+          this.callbacks.onSelectVehicleClass(classId);
+          this.renderGarageDock();
+        }
+      });
+    });
+
+    this.stageEl.querySelectorAll<HTMLButtonElement>('[data-team-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const team = FICTIONAL_TEAMS.find((t) => t.id === btn.dataset.teamId);
+        if (team) {
+          this.selectedTeam = team;
+          this.callbacks.onSelectTeam(team);
+          this.renderGarageDock();
+        }
+      });
+    });
+
+    this.stageEl.querySelector('#garage-go-btn')!.addEventListener('click', () => {
+      const cfg = this.getSelectedConfig();
+      if (cfg) this.callbacks.onStartRace(cfg);
+    });
+  }
+
+  private openNicknameModal(): void {
+    this.nickModalEl.innerHTML = `
+      <div class="nick-modal-card">
+        <div class="pause-title" style="font-size:26px;">PİLOT PROFİLİ</div>
+        <div class="pause-sub" style="margin:0;">Sıralama tablosu ve çok oyunculu yarışlar için takma ad</div>
+        <div>
+          <div class="mp-field-label">Pilot Nickname (3–18 karakter)</div>
+          <input type="text" class="mp-input" id="nick-modal-input" maxlength="18" value="${this.nickname.replace(/"/g, '&quot;')}" />
+        </div>
+        <div id="nick-modal-msg" style="font-size:11px;color:#fca5a5;min-height:14px;"></div>
+        <div class="mp-actions-row">
+          <button class="mp-btn primary" id="nick-save-btn">KAYDET</button>
+          <button class="mp-btn" style="flex:0 0 auto;" id="nick-cancel-btn">İPTAL</button>
+        </div>
+      </div>
+    `;
+    this.nickModalEl.classList.remove('hidden');
+
+    const input = this.nickModalEl.querySelector<HTMLInputElement>('#nick-modal-input')!;
+    const msgEl = this.nickModalEl.querySelector<HTMLElement>('#nick-modal-msg')!;
+    input.focus();
+
+    this.nickModalEl.querySelector('#nick-cancel-btn')!.addEventListener('click', () => {
+      this.nickModalEl.classList.add('hidden');
+    });
+
+    const doSave = async (): Promise<void> => {
+      const val = input.value.trim();
+      if (val.length < 3) {
+        msgEl.textContent = 'Takma ad en az 3 karakter olmalıdır.';
+        return;
+      }
+      msgEl.style.color = '#9ca3af';
+      msgEl.textContent = 'Kaydediliyor...';
+      const res = await registerNickname(this.getServerUrl(), val);
+      if (!res.ok) {
+        msgEl.style.color = '#fca5a5';
+        msgEl.textContent = res.error ?? 'Geçersiz takma ad.';
+        return;
+      }
+      this.nickname = res.nickname;
+      this.mpPlayerName = res.nickname;
+      saveNickname(res.nickname);
+      const lbl = this.menuRoot.querySelector('#pilot-nick-label');
+      if (lbl) lbl.textContent = res.nickname;
+      this.nickModalEl.classList.add('hidden');
+      if (this.activeTab === 'siralama') this.renderLeaderboardTab();
+    };
+
+    this.nickModalEl.querySelector('#nick-save-btn')!.addEventListener('click', () => void doSave());
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void doSave();
+      } else if (e.key === 'Escape') {
+        this.nickModalEl.classList.add('hidden');
+      }
+    });
+  }
+
+  private async refreshLeaderboard(): Promise<void> {
+    this.lbLoading = true;
+    this.renderLeaderboardTab();
+    try {
+      const res = await fetchLeaderboard(this.getServerUrl(), this.lbCircuitId, this.lbVehicleClass);
+      this.lbEntries = res.entries;
+      this.lbSource = res.source;
+    } catch {
+      this.lbEntries = [];
+      this.lbSource = 'local';
+    } finally {
+      this.lbLoading = false;
+      if (this.activeTab === 'siralama') {
+        this.renderLeaderboardTab();
+      }
+    }
+  }
+
+  private renderLeaderboardTab(): void {
+    const circuitOpts = this.circuits
+      .map((c) => `<option value="${c.id}" ${c.id === this.lbCircuitId ? 'selected' : ''}>${c.nameTr} (${c.countryTr})</option>`)
+      .join('');
+    const classOpts = VEHICLE_CLASSES.map(
+      (vc) => `<option value="${vc.id}" ${vc.id === this.lbVehicleClass ? 'selected' : ''}>${vc.nameTr}</option>`,
+    ).join('');
+
+    const rows = this.lbEntries
+      .map((e) => {
+        const team = FICTIONAL_TEAMS.find((t) => t.id === e.teamId);
+        const isMe = e.nickname.toLocaleLowerCase('tr') === this.nickname.toLocaleLowerCase('tr');
+        const gapStr = e.rank === 1 ? 'LİDER' : `+${(e.gapMs / 1000).toFixed(3)}s`;
+        return `
+        <tr class="${isMe ? 'is-me' : ''}">
+          <td><span class="lb-rank-num">${e.rank}</span></td>
+          <td>${e.nickname}${e.isBenchmark ? ' <span style="color:#6b7280;font-size:10px;">(AI)</span>' : ''}</td>
+          <td><span style="display:inline-block;width:4px;height:11px;background:${team?.primaryColor ?? '#64748b'};transform:skewX(-12deg);margin-right:6px;vertical-align:middle;"></span>${team?.code ?? 'APX'}</td>
+          <td>${formatLapTime(e.lapTimeMs / 1000)}</td>
+          <td style="color:${e.penaltiesSec > 0 ? '#ef4444' : '#6b7280'};">${e.penaltiesSec > 0 ? `+${e.penaltiesSec}s` : '—'}</td>
+          <td><b>${formatLapTime(e.totalTimeMs / 1000)}</b></td>
+          <td style="text-align:right;color:#9ca3af;">${gapStr}</td>
+        </tr>`;
+      })
+      .join('');
+
+    this.stageEl.innerHTML = `
+      <div class="lb-layout menu-interactive">
+        <div class="ms-drawer-head">
+          <div class="ms-drawer-title">Küresel Sıralama</div>
+          <span class="lb-source-badge ${this.lbSource === 'local' ? 'local' : ''}">${this.lbSource === 'server' ? 'CANLI SUNUCU' : 'YEREL / BENCHMARK'}</span>
+        </div>
+        <div class="lb-toolbar">
+          <div class="lb-filters">
+            <select class="mp-select" style="width:240px;" id="lb-circuit-sel">${circuitOpts}</select>
+            <select class="mp-select" style="width:200px;" id="lb-class-sel">${classOpts}</select>
+          </div>
+          <button class="pause-mini-btn" id="lb-refresh-btn">${this.lbLoading ? 'Yükleniyor...' : 'YENİLE'}</button>
+        </div>
+        <div class="lb-table-scroll">
+          <table class="lb-table">
+            <thead>
+              <tr><th>Sıra</th><th>Pilot</th><th>Takım</th><th>Tur</th><th>Ceza</th><th>Toplam</th><th style="text-align:right;">Fark</th></tr>
+            </thead>
+            <tbody>${rows || `<tr><td colspan="7" style="text-align:center;color:#9ca3af;padding:24px;">${this.lbLoading ? 'Sıralama yükleniyor...' : 'Bu pist ve sınıf için henüz kayıt yok.'}</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    this.stageEl.querySelector<HTMLSelectElement>('#lb-circuit-sel')?.addEventListener('change', (e) => {
+      this.lbCircuitId = (e.target as HTMLSelectElement).value;
+      void this.refreshLeaderboard();
+    });
+    this.stageEl.querySelector<HTMLSelectElement>('#lb-class-sel')?.addEventListener('change', (e) => {
+      this.lbVehicleClass = (e.target as HTMLSelectElement).value as VehicleClassId;
+      void this.refreshLeaderboard();
+    });
+    this.stageEl.querySelector('#lb-refresh-btn')?.addEventListener('click', () => {
+      void this.refreshLeaderboard();
+    });
+  }
+
+  private renderMultiplayerTab(): void {
+    const snap = this.mpSnapshot;
+
+    if (!snap) {
+      this.stageEl.innerHTML = `
+        <div class="mp-layout menu-interactive">
+          <div class="mp-panel">
+            <div class="ms-drawer-head">
+              <div class="ms-drawer-title">Oda Kur (Host Co-op)</div>
+              <div class="ms-drawer-badge">20 Kişilik</div>
+            </div>
+            <div class="mp-body">
+              <div>
+                <div class="mp-field-label">Pilot Adı</div>
+                <input type="text" class="mp-input" id="mp-name-input" maxlength="18" value="${this.mpPlayerName.replace(/"/g, '&quot;')}" />
+              </div>
+              <div>
+                <div class="mp-field-label">Sunucu Adresi (WebSocket)</div>
+                <input type="text" class="mp-input" id="mp-server-input" value="${this.mpServerUrl.replace(/"/g, '&quot;')}" />
+              </div>
+              <button class="mp-btn primary" id="mp-host-btn" ${this.mpBusy ? 'disabled' : ''}>ODA KUR (HOST CO-OP)</button>
+              <div class="ms-device-note">
+                Yerel sunucuyu başlatmak için terminalde <b>npm run dev:server</b> çalıştırın (varsayılan: ws://localhost:2567).
+              </div>
+              ${this.mpStatusText ? `<div class="mp-status-note ${this.mpStatusOk ? 'ok' : ''}">${this.mpStatusText}</div>` : ''}
+            </div>
+          </div>
+
+          <div class="mp-panel">
+            <div class="ms-drawer-head">
+              <div class="ms-drawer-title">Kodla Katıl</div>
+              <div class="ms-drawer-badge">6 Haneli Kod</div>
+            </div>
+            <div class="mp-body">
+              <div>
+                <div class="mp-field-label">Arkadaşının Oda Kodu</div>
+                <input type="text" class="mp-input code-input" id="mp-code-input" maxlength="6" placeholder="AF7K2P" value="${this.mpJoinCode.replace(/"/g, '&quot;')}" />
+              </div>
+              <button class="mp-btn" id="mp-join-btn" ${this.mpBusy ? 'disabled' : ''}>KODLA KATIL</button>
+              <div class="ms-device-note">
+                Host odayı kurduğunda oluşan 6 karakterlik kodu buraya girerek aynı piste, havaya ve araç sınıfına bağlanın.
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const nameEl = this.stageEl.querySelector<HTMLInputElement>('#mp-name-input')!;
+      const urlEl = this.stageEl.querySelector<HTMLInputElement>('#mp-server-input')!;
+      const codeEl = this.stageEl.querySelector<HTMLInputElement>('#mp-code-input')!;
+
+      nameEl.addEventListener('input', () => (this.mpPlayerName = nameEl.value));
+      urlEl.addEventListener('input', () => (this.mpServerUrl = urlEl.value));
+      codeEl.addEventListener('input', () => {
+        codeEl.value = codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+        this.mpJoinCode = codeEl.value;
+      });
+
+      this.stageEl.querySelector('#mp-host-btn')!.addEventListener('click', async () => {
+        this.mpBusy = true;
+        this.mpStatusText = 'Sunucuya bağlanılıyor...';
+        this.mpStatusOk = true;
+        this.renderMultiplayerTab();
+        try {
+          const res = await this.mpClient.hostRoom(this.mpServerUrl.trim(), {
+            name: this.mpPlayerName.trim() || 'Host Pilot',
+            teamId: this.selectedTeam.id,
+            circuitId: this.selectedCircuitId,
+            weather: this.selectedWeather,
+            vehicleClass: this.selectedVehicleClass,
+            totalLaps: this.selectedLapCount,
+            aiCount: 4,
+            aiDifficulty: this.selectedDifficulty,
+            damageEnabled: true,
+            penaltiesEnabled: true,
+            tireWearEnabled: true,
+          });
+          this.mpStatusText = `Oda kuruldu! Kod: ${res.roomCode}`;
+          this.mpStatusOk = true;
+          this.mpSnapshot = this.mpClient.getSnapshot();
+        } catch (err) {
+          this.mpStatusText = `Sunucuya bağlanılamadı (${err instanceof Error ? err.message : String(err)}). "npm run dev:server" çalıştığından emin olun.`;
+          this.mpStatusOk = false;
+        } finally {
+          this.mpBusy = false;
+          this.renderMultiplayerTab();
+        }
+      });
+
+      this.stageEl.querySelector('#mp-join-btn')!.addEventListener('click', async () => {
+        const code = this.mpJoinCode.trim().toUpperCase();
+        if (code.length < 4) {
+          this.mpStatusText = 'Lütfen geçerli bir 6 haneli oda kodu girin.';
+          this.mpStatusOk = false;
+          this.renderMultiplayerTab();
+          return;
+        }
+        this.mpBusy = true;
+        this.mpStatusText = `${code} odasına katılınıyor...`;
+        this.mpStatusOk = true;
+        this.renderMultiplayerTab();
+        try {
+          await this.mpClient.joinRoomByCode(this.mpServerUrl.trim(), code, {
+            name: this.mpPlayerName.trim() || 'Pilot',
+            teamId: this.selectedTeam.id,
+            vehicleClass: this.selectedVehicleClass,
+          });
+          this.mpStatusText = `${code} odasına katıldın!`;
+          this.mpStatusOk = true;
+          this.mpSnapshot = this.mpClient.getSnapshot();
+        } catch (err) {
+          this.mpStatusText = `Odaya katılınamadı: ${err instanceof Error ? err.message : String(err)}`;
+          this.mpStatusOk = false;
+        } finally {
+          this.mpBusy = false;
+          this.renderMultiplayerTab();
+        }
+      });
+      return;
+    }
+
+    // Connected Lobby View
+    const isHost = this.mpClient.isHost;
+    const circuitOpts = this.circuits
+      .map((c) => `<option value="${c.id}" ${c.id === snap.circuitId ? 'selected' : ''}>${c.nameTr} (${c.countryTr})</option>`)
+      .join('');
+    const classOpts = VEHICLE_CLASSES.map(
+      (vc) => `<option value="${vc.id}" ${vc.id === snap.vehicleClass ? 'selected' : ''}>${vc.nameTr}</option>`,
+    ).join('');
+
+    const playerRows = snap.players
+      .map(
+        (p) => `
+      <div class="mp-player-row ${p.sessionId === snap.hostSessionId ? 'is-host' : ''}">
+        <span><b>${p.name}</b> ${p.sessionId === snap.hostSessionId ? '(HOST)' : ''}</span>
+        <span style="color:${p.ready ? '#4ade80' : '#9ca3af'};font-size:11px;font-weight:700;">${p.sessionId === snap.hostSessionId ? 'HOST' : p.ready ? 'HAZIR' : 'BEKLİYOR'}</span>
+      </div>`,
+      )
+      .join('');
+
+    const chatRows = snap.chat
+      .slice(-30)
+      .map((m) => `<div class="mp-chat-msg"><b>${m.sender}:</b> ${m.text}</div>`)
+      .join('');
+
+    this.stageEl.innerHTML = `
+      <div class="mp-layout menu-interactive">
+        <div class="mp-panel">
+          <div class="ms-drawer-head">
+            <div class="ms-drawer-title">Co-op Lobi</div>
+            <div class="ms-drawer-badge">${snap.players.length} / 20 Pilot</div>
+          </div>
+          <div class="mp-body">
+            <div class="mp-room-code-box">
+              <div>
+                <div class="mp-field-label" style="margin:0;">Oda Kodu</div>
+                <div class="mp-room-code-val">${snap.roomCode}</div>
+              </div>
+              <button class="mp-btn" style="flex:0 0 auto;padding:8px 14px;" id="mp-copy-btn">KOPYALA</button>
+            </div>
+
+            <div>
+              <div class="mp-field-label">Pist</div>
+              <select class="mp-select" id="mp-circuit-sel" ${isHost ? '' : 'disabled'}>${circuitOpts}</select>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 78px;gap:8px;">
+              <div>
+                <div class="mp-field-label">Araç Sınıfı</div>
+                <select class="mp-select" id="mp-class-sel" ${isHost ? '' : 'disabled'}>${classOpts}</select>
+              </div>
+              <div>
+                <div class="mp-field-label">Hava</div>
+                <select class="mp-select" id="mp-weather-sel" ${isHost ? '' : 'disabled'}>
+                  <option value="day" ${snap.weather === 'day' ? 'selected' : ''}>Gündüz</option>
+                  <option value="sunset" ${snap.weather === 'sunset' ? 'selected' : ''}>Gün Batımı</option>
+                  <option value="night" ${snap.weather === 'night' ? 'selected' : ''}>Gece</option>
+                  <option value="rain" ${snap.weather === 'rain' ? 'selected' : ''}>Yağmur</option>
+                </select>
+              </div>
+              <div>
+                <div class="mp-field-label">Tur</div>
+                <select class="mp-select" id="mp-laps-sel" ${isHost ? '' : 'disabled'}>
+                  ${[1, 3, 5, 10, 15, 25, 50]
+                    .map((l) => `<option value="${l}" ${snap.totalLaps === l ? 'selected' : ''}>${l}</option>`)
+                    .join('')}
+                </select>
+              </div>
+            </div>
+
+            ${
+              snap.aiCount > 0 ? '' : ''
+            }<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:2px;font-size:12px;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-weight:600;cursor:${isHost ? 'pointer' : 'default'};">
+                <input type="checkbox" id="mp-ai-toggle" ${snap.aiCount > 0 ? 'checked' : ''} ${isHost ? '' : 'disabled'} style="accent-color:#e10600;" />
+                AI Rakipler: <b style="color:${snap.aiCount > 0 ? '#4ade80' : '#fca5a5'};">${snap.aiCount > 0 ? 'AÇIK' : 'KAPALI'}</b>
+              </label>
+              <span style="font-size:11px;color:#9ca3af;font-weight:600;">${
+                snap.aiCount > 0
+                  ? `${snap.aiCount} AI (${AI_DIFFICULTY_LABELS_TR[snap.aiDifficulty as AiDifficulty] ?? 'Normal'})`
+                  : 'AI: KAPALI'
+              }</span>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;opacity:${snap.aiCount > 0 ? '1' : '0.45'};">
+              <div>
+                <div class="mp-field-label">AI Rakip Sayısı</div>
+                <select class="mp-select" id="mp-aicount-sel" ${isHost && snap.aiCount > 0 ? '' : 'disabled'}>
+                  ${[1, 2, 3, 4, 5, 6, 7]
+                    .map((n) => `<option value="${n}" ${(snap.aiCount > 0 ? snap.aiCount : this.mpLastAiCount) === n ? 'selected' : ''}>${n} AI</option>`)
+                    .join('')}
+                </select>
+              </div>
+              <div>
+                <div class="mp-field-label">AI Zorluğu</div>
+                <select class="mp-select" id="mp-aidiff-sel" ${isHost && snap.aiCount > 0 ? '' : 'disabled'}>
+                  <option value="easy" ${snap.aiDifficulty === 'easy' ? 'selected' : ''}>Kolay</option>
+                  <option value="normal" ${snap.aiDifficulty === 'normal' ? 'selected' : ''}>Normal</option>
+                  <option value="hard" ${snap.aiDifficulty === 'hard' ? 'selected' : ''}>Zor</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;padding:6px 10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:2px;">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:${isHost ? 'pointer' : 'default'};">
+                <input type="checkbox" id="mp-dmg-chk" ${snap.damageEnabled ? 'checked' : ''} ${isHost ? '' : 'disabled'} style="accent-color:#e10600;" /> Hasar
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:${isHost ? 'pointer' : 'default'};">
+                <input type="checkbox" id="mp-pen-chk" ${snap.penaltiesEnabled ? 'checked' : ''} ${isHost ? '' : 'disabled'} style="accent-color:#e10600;" /> Cezalar
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:${isHost ? 'pointer' : 'default'};">
+                <input type="checkbox" id="mp-wear-chk" ${snap.tireWearEnabled ? 'checked' : ''} ${isHost ? '' : 'disabled'} style="accent-color:#e10600;" /> Lastik Aşınması
+              </label>
+            </div>
+
+            <div>
+              <div class="mp-field-label">Bağlı Pilotlar</div>
+              <div class="mp-player-list">${playerRows}</div>
+            </div>
+
+            <div class="mp-actions-row">
+              ${
+                isHost
+                  ? `<button class="mp-btn primary" id="mp-start-btn">YARIŞI BAŞLAT</button>`
+                  : `<button class="mp-btn ${this.mpReady ? 'primary' : ''}" id="mp-ready-btn">${this.mpReady ? 'HAZIR ✓' : 'HAZIR OL'}</button>`
+              }
+              <button class="mp-btn" style="flex:0 0 auto;" id="mp-leave-btn">AYRIL</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mp-panel">
+          <div class="ms-drawer-head">
+            <div class="ms-drawer-title">Lobi Sohbeti</div>
+          </div>
+          <div class="mp-body">
+            <div class="mp-chat-log" id="mp-chat-log">${chatRows || '<div style="color:#6b7280;">Henüz mesaj yok.</div>'}</div>
+            <div class="mp-actions-row">
+              <input type="text" class="mp-input" id="mp-chat-input" placeholder="Mesaj yazıp Enter'a basın..." />
+              <button class="mp-btn" style="flex:0 0 auto;" id="mp-chat-send">GÖNDER</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const chatLog = this.stageEl.querySelector('#mp-chat-log');
+    if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
+
+    this.stageEl.querySelector('#mp-copy-btn')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(snap.roomCode).catch(() => {});
+      const btn = this.stageEl.querySelector('#mp-copy-btn');
+      if (btn) btn.textContent = 'KOPYALANDI';
+    });
+
+    if (isHost) {
+      this.stageEl.querySelector<HTMLSelectElement>('#mp-circuit-sel')?.addEventListener('change', (e) => {
+        this.mpClient.updateSettings({ circuitId: (e.target as HTMLSelectElement).value });
+      });
+      this.stageEl.querySelector<HTMLSelectElement>('#mp-class-sel')?.addEventListener('change', (e) => {
+        const cls = (e.target as HTMLSelectElement).value as VehicleClassId;
+        this.selectedVehicleClass = cls;
+        this.callbacks.onSelectVehicleClass(cls);
+        this.mpClient.updateSettings({ vehicleClass: cls });
+      });
+      this.stageEl.querySelector<HTMLSelectElement>('#mp-weather-sel')?.addEventListener('change', (e) => {
+        this.mpClient.updateSettings({ weather: (e.target as HTMLSelectElement).value });
+      });
+      this.stageEl.querySelector<HTMLSelectElement>('#mp-laps-sel')?.addEventListener('change', (e) => {
+        this.mpClient.updateSettings({ totalLaps: parseInt((e.target as HTMLSelectElement).value, 10) });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#mp-ai-toggle')?.addEventListener('change', (e) => {
+        const enabled = (e.target as HTMLInputElement).checked;
+        this.mpClient.updateSettings({ aiCount: enabled ? Math.max(1, this.mpLastAiCount) : 0 });
+      });
+      this.stageEl.querySelector<HTMLSelectElement>('#mp-aicount-sel')?.addEventListener('change', (e) => {
+        const n = parseInt((e.target as HTMLSelectElement).value, 10);
+        if (n >= 1) this.mpLastAiCount = n;
+        this.mpClient.updateSettings({ aiCount: n });
+      });
+      this.stageEl.querySelector<HTMLSelectElement>('#mp-aidiff-sel')?.addEventListener('change', (e) => {
+        this.mpClient.updateSettings({
+          aiDifficulty: (e.target as HTMLSelectElement).value as AiDifficulty,
+        });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#mp-dmg-chk')?.addEventListener('change', (e) => {
+        this.mpClient.updateSettings({ damageEnabled: (e.target as HTMLInputElement).checked });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#mp-pen-chk')?.addEventListener('change', (e) => {
+        this.mpClient.updateSettings({ penaltiesEnabled: (e.target as HTMLInputElement).checked });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#mp-wear-chk')?.addEventListener('change', (e) => {
+        this.mpClient.updateSettings({ tireWearEnabled: (e.target as HTMLInputElement).checked });
+      });
+      this.stageEl.querySelector('#mp-start-btn')?.addEventListener('click', () => {
+        this.mpClient.startRace();
+      });
+    } else {
+      this.stageEl.querySelector('#mp-ready-btn')?.addEventListener('click', () => {
+        this.mpReady = !this.mpReady;
+        this.mpClient.setReady(this.mpReady);
+        this.renderMultiplayerTab();
+      });
+    }
+
+    this.stageEl.querySelector('#mp-leave-btn')?.addEventListener('click', async () => {
+      await this.mpClient.leave();
+      this.mpSnapshot = null;
+      this.mpReady = false;
+      this.renderMultiplayerTab();
+    });
+
+    const chatInput = this.stageEl.querySelector<HTMLInputElement>('#mp-chat-input')!;
+    const sendChat = (): void => {
+      const msg = chatInput.value.trim();
+      if (!msg) return;
+      this.mpClient.sendChat(msg);
+      chatInput.value = '';
+    };
+    this.stageEl.querySelector('#mp-chat-send')?.addEventListener('click', sendChat);
+    chatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendChat();
+      }
+    });
+  }
+
+  private renderSettingsAndKeybinds(): void {
+    const assists = this.inputManager.getAssists();
+    const padName = this.inputManager.getConnectedGamepadName();
+    const bindings = this.inputManager.getKeyBindings();
+
+    const keyRows = BINDABLE_ACTIONS.map(
+      (action) => `
+      <div class="keybind-row">
+        <span class="keybind-action">${ACTION_LABELS_TR[action]}</span>
+        <button class="keybind-btn ${this.listeningAction === action ? 'listening' : ''}" data-bind-action="${action}">
+          ${this.listeningAction === action ? 'Tuşa bas...' : formatKeyCode(bindings[action])}
+        </button>
+      </div>`,
+    ).join('');
+
+    this.stageEl.innerHTML = `
+      <div class="settings-grid-layout">
+        <div class="ms-drawer-left menu-interactive">
+          <div class="ms-drawer-head">
+            <div class="ms-drawer-title">Sistem &amp; Sürüş</div>
+            <div class="ms-drawer-badge">Genel</div>
+          </div>
+          <div class="settings-body">
+            <div>
+              <div class="ms-setting-label">Grafik Kalitesi</div>
+              <div class="inline-seg-group" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr);">
+                <button class="seg-btn ${this.selectedQuality === 'low' ? 'active' : ''}" data-quality="low">Düşük</button>
+                <button class="seg-btn ${this.selectedQuality === 'medium' ? 'active' : ''}" data-quality="medium">Orta</button>
+                <button class="seg-btn ${this.selectedQuality === 'high' ? 'active' : ''}" data-quality="high">Yüksek</button>
+              </div>
+            </div>
+
+            <div class="ms-setting-row">
+              <span>Ana Ses (<b id="ms-vol-label">%${Math.round(this.masterVolume * 100)}</b>)</span>
+              <input type="range" id="ms-vol-slider" min="0" max="1" step="0.05" value="${this.masterVolume}" />
+            </div>
+            <div class="ms-setting-row">
+              <span>ABS (Kilitlenme Önleyici)</span>
+              <input type="checkbox" id="ms-abs" ${assists.absEnabled ? 'checked' : ''} />
+            </div>
+            <div class="ms-setting-row">
+              <span>TC (Çekiş Kontrolü)</span>
+              <input type="checkbox" id="ms-tc" ${assists.tcEnabled ? 'checked' : ''} />
+            </div>
+            <div class="ms-setting-row">
+              <span>Otomatik Vites</span>
+              <input type="checkbox" id="ms-autoshift" ${assists.autoShift ? 'checked' : ''} />
+            </div>
+            <div class="ms-setting-row">
+              <span>Direksiyon Seti Modu</span>
+              <input type="checkbox" id="ms-wheel-mode" ${this.inputManager.wheelConfig.enabled ? 'checked' : ''} />
+            </div>
+
+            <div class="ms-device-note" id="ms-pad-status">
+              ${padName ? `Bağlı kontrolcü: ${padName}` : 'Klavye hazır • Gamepad veya direksiyon bağlı değil.'}
+            </div>
+          </div>
+        </div>
+
+        <div class="ms-drawer-left menu-interactive" style="width:100%;">
+          <div class="ms-drawer-head">
+            <div class="ms-drawer-title">Tuş Atamaları</div>
+            <button class="pause-mini-btn" id="ms-reset-keys-btn">Varsayılana Sıfırla</button>
+          </div>
+          <div class="keybind-table-wrap">${keyRows}</div>
+        </div>
+      </div>
+    `;
+
+    this.stageEl.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedQuality = btn.dataset.quality as GraphicsQuality;
+        this.callbacks.onSelectQuality(this.selectedQuality);
+        this.renderSettingsAndKeybinds();
+      });
+    });
+
+    const volSlider = this.stageEl.querySelector<HTMLInputElement>('#ms-vol-slider')!;
+    const volLabel = this.stageEl.querySelector('#ms-vol-label')!;
+    volSlider.addEventListener('input', () => {
+      this.masterVolume = parseFloat(volSlider.value);
+      volLabel.textContent = `%${Math.round(this.masterVolume * 100)}`;
+      this.callbacks.onChangeVolume(this.masterVolume);
+    });
+
+    this.stageEl.querySelector<HTMLInputElement>('#ms-abs')!.addEventListener('change', (e) => {
+      this.inputManager.setAssists({ absEnabled: (e.target as HTMLInputElement).checked });
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ms-tc')!.addEventListener('change', (e) => {
+      this.inputManager.setAssists({ tcEnabled: (e.target as HTMLInputElement).checked });
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ms-autoshift')!.addEventListener('change', (e) => {
+      this.inputManager.setAssists({ autoShift: (e.target as HTMLInputElement).checked });
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ms-wheel-mode')!.addEventListener('change', (e) => {
+      this.inputManager.setWheelMode((e.target as HTMLInputElement).checked);
+    });
+
+    this.stageEl.querySelector('#ms-reset-keys-btn')?.addEventListener('click', () => {
+      this.cancelKeyCapture();
+      this.inputManager.resetKeyBindings();
+      this.renderSettingsAndKeybinds();
+    });
+
+    this.stageEl.querySelectorAll<HTMLButtonElement>('[data-bind-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.bindAction as BindableAction;
+        this.cancelKeyCapture();
+        this.listeningAction = action;
+        this.inputManager.setRebindingActive(true);
+        this.renderSettingsAndKeybinds();
+
+        this.keyCaptureHandler = (ev: KeyboardEvent) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (ev.code === 'Escape') {
+            this.cancelKeyCapture();
+            this.renderSettingsAndKeybinds();
+            return;
+          }
+          this.inputManager.setKeyBinding(action, ev.code);
+          this.cancelKeyCapture();
+          this.renderSettingsAndKeybinds();
+        };
+        window.addEventListener('keydown', this.keyCaptureHandler, true);
+      });
+    });
+  }
+}

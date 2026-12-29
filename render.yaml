@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: apex-formula-2026-server
+    runtime: docker
+    plan: free
+    rootDir: server
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 2567
+      - key: CORS_ORIGIN
+        value: "*"

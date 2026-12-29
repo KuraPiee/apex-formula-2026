@@ -1,0 +1,166 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { CAR_SPEC_2026, FIXED_PHYSICS_DT } from '../../data/carSpec2026.js';
+import { createInitialPowertrainState, stepPowertrain } from '../powertrain.js';
+import {
+  computeWheelWearGripFactor,
+  createInitialTireState,
+  getWheelTireGrip,
+  stepTireState,
+  TIRE_BLANKET_TEMP_C,
+  TIRE_COMPOUND_SPECS,
+} from '../tires.js';
+import { createDefaultCarInput } from '../types.js';
+import { VehicleController } from '../vehicleController.js';
+
+function createFlatWorld(): RAPIER.World {
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = FIXED_PHYSICS_DT;
+  const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+  world.createCollider(RAPIER.ColliderDesc.cuboid(2500, 0.5, 2500).setFriction(1.0), groundBody);
+  return world;
+}
+
+describe('Tire Compounds, Wear, Temperature, Pit Service & Limiter', () => {
+  beforeAll(async () => {
+    await RAPIER.init();
+  });
+
+  it('orders dry/wet grip and wear rates authentically across all 5 compounds', () => {
+    expect(TIRE_COMPOUND_SPECS.soft.dryGrip).toBe(1.07);
+    expect(TIRE_COMPOUND_SPECS.medium.dryGrip).toBe(1.01);
+    expect(TIRE_COMPOUND_SPECS.hard.dryGrip).toBe(0.96);
+    expect(TIRE_COMPOUND_SPECS.inter.wetGrip).toBe(0.92);
+    expect(TIRE_COMPOUND_SPECS.wet.wetGrip).toBe(1.02);
+
+    // Dry order: soft > medium > hard > inter > wet
+    expect(TIRE_COMPOUND_SPECS.soft.dryGrip).toBeGreaterThan(TIRE_COMPOUND_SPECS.hard.dryGrip);
+    // Wet order: wet > inter > slicks
+    expect(TIRE_COMPOUND_SPECS.wet.wetGrip).toBeGreaterThan(TIRE_COMPOUND_SPECS.inter.wetGrip);
+    expect(TIRE_COMPOUND_SPECS.inter.wetGrip).toBeGreaterThan(TIRE_COMPOUND_SPECS.soft.wetGrip);
+
+    // Wear drops grip up to 28% when bald
+    expect(computeWheelWearGripFactor(1.0)).toBeCloseTo(1.0, 4);
+    expect(computeWheelWearGripFactor(0.0)).toBeCloseTo(0.72, 4);
+  });
+
+  it('wears soft tires faster than hard tires and heats up under slip', () => {
+    const soft = createInitialTireState('soft', TIRE_BLANKET_TEMP_C);
+    const hard = createInitialTireState('hard', TIRE_BLANKET_TEMP_C);
+    const sample = { grounded: true, normalLoadN: 5200, slipRatio: 0.14, slipAngleRad: 0.12 };
+    const wheels = [sample, sample, sample, sample] as const;
+
+    for (let i = 0; i < 60 * 30; i++) {
+      stepTireState(soft, wheels, 60, false, FIXED_PHYSICS_DT);
+      stepTireState(hard, wheels, 60, false, FIXED_PHYSICS_DT);
+    }
+
+    expect(soft.avgWear).toBeLessThan(hard.avgWear);
+    expect(soft.avgWear).toBeLessThan(0.96);
+    expect(soft.avgTempC).toBeGreaterThan(TIRE_BLANKET_TEMP_C);
+    expect(getWheelTireGrip(soft, 0, true)).toBeLessThan(getWheelTireGrip(soft, 0, false));
+  });
+
+  it('supports ersBoostOverride (+10% MGU-K deploy and unlimited 100% battery)', () => {
+    const spec = CAR_SPEC_2026.powertrain;
+    const baseState = createInitialPowertrainState(spec);
+
+    const normal = stepPowertrain(
+      { ...baseState, ersBatteryMj: 3.0 },
+      {
+        throttle: 1,
+        brake: 0,
+        drivenWheelAvgOmega: 140,
+        vehicleSpeedMs: 55,
+        shiftUpRequested: false,
+        shiftDownRequested: false,
+        autoShift: true,
+        ersMode: 'attack',
+        overtakeRequested: true,
+        ersBoostOverride: false,
+        dt: FIXED_PHYSICS_DT,
+      },
+      spec,
+    ).state;
+
+    const boosted = stepPowertrain(
+      { ...baseState, ersBatteryMj: 0.05 }, // nearly empty starts at 100% under override!
+      {
+        throttle: 1,
+        brake: 0,
+        drivenWheelAvgOmega: 140,
+        vehicleSpeedMs: 55,
+        shiftUpRequested: false,
+        shiftDownRequested: false,
+        autoShift: true,
+        ersMode: 'attack',
+        overtakeRequested: true,
+        ersBoostOverride: true,
+        dt: FIXED_PHYSICS_DT,
+      },
+      spec,
+    ).state;
+
+    expect(boosted.mgukPowerKw / normal.mgukPowerKw).toBeCloseTo(1.1, 3);
+    expect(boosted.ersBatteryMj).toBe(spec.ersCapacityMj);
+    expect(boosted.ersBatteryPct).toBe(100);
+    expect(boosted.overtakeEnergyUsedMj).toBe(0);
+  });
+
+  it('limits drive speed to ~80 km/h when pitLimiter is active', () => {
+    const spec = CAR_SPEC_2026.powertrain;
+    const state = createInitialPowertrainState(spec);
+    const overSpeed = stepPowertrain(
+      state,
+      {
+        throttle: 1,
+        brake: 0,
+        drivenWheelAvgOmega: 30 / CAR_SPEC_2026.wheelRadius,
+        vehicleSpeedMs: 28, // ~100 km/h > 80 km/h
+        shiftUpRequested: false,
+        shiftDownRequested: false,
+        autoShift: true,
+        ersMode: 'attack',
+        overtakeRequested: false,
+        pitLimiter: true,
+        dt: FIXED_PHYSICS_DT,
+      },
+      spec,
+    );
+    expect(overSpeed.wheelDriveTorqueNm).toBeLessThan(0);
+  });
+
+  it('integrates wet surface, fuel burn, and pitService() full repair/tire/refuel in VehicleController', () => {
+    const world = createFlatWorld();
+    const car = new VehicleController(world, { position: { x: 0, y: 0.72, z: 0 } });
+    car.setTireCompound('soft');
+    car.setWetSurface(true);
+    const input = createDefaultCarInput();
+    input.throttle = 1;
+    input.pitLimiter = true;
+
+    const startFuel = car.getTelemetry().fuelKg;
+    for (let i = 0; i < 360; i++) {
+      car.step(FIXED_PHYSICS_DT, input);
+      world.step();
+    }
+
+    const duringPit = car.getTelemetry();
+    expect(duringPit.pitLimiterActive).toBe(true);
+    expect(duringPit.speedKmh).toBeLessThan(88);
+    expect(duringPit.fuelKg).toBeLessThan(startFuel);
+    expect(duringPit.tireState.avgWear).toBeLessThan(1);
+
+    // Pit service fits fresh wet tires (78 °C), repairs damage, and refuels to 35 kg
+    car.pitService('wet', true, 35);
+    const serviced = car.getTelemetry();
+    expect(serviced.tireState.compound).toBe('wet');
+    expect(serviced.tireState.avgWear).toBe(1);
+    expect(serviced.tireState.avgTempC).toBe(TIRE_BLANKET_TEMP_C);
+    expect(serviced.fuelKg).toBe(35);
+    expect(serviced.damage.frontWingDetached).toBe(false);
+    expect(serviced.damage.chassisHealth).toBe(1);
+
+    world.free();
+  });
+});
