@@ -61,7 +61,7 @@ describe('Tire Compounds, Wear, Temperature, Pit Service & Limiter', () => {
     expect(getWheelTireGrip(soft, 0, true)).toBeLessThan(getWheelTireGrip(soft, 0, false));
   });
 
-  it('supports ersBoostOverride (+10% MGU-K deploy and unlimited 100% battery)', () => {
+  it('supports ersBoostOverride (+50% MGU-K deploy and unlimited 100% battery)', () => {
     const spec = CAR_SPEC_2026.powertrain;
     const baseState = createInitialPowertrainState(spec);
 
@@ -101,7 +101,7 @@ describe('Tire Compounds, Wear, Temperature, Pit Service & Limiter', () => {
       spec,
     ).state;
 
-    expect(boosted.mgukPowerKw / normal.mgukPowerKw).toBeCloseTo(1.1, 3);
+    expect(boosted.mgukPowerKw / normal.mgukPowerKw).toBeCloseTo(1.5, 3);
     expect(boosted.ersBatteryMj).toBe(spec.ersCapacityMj);
     expect(boosted.ersBatteryPct).toBe(100);
     expect(boosted.overtakeEnergyUsedMj).toBe(0);

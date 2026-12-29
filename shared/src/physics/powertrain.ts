@@ -230,10 +230,10 @@ export function stepPowertrain(
             taperFactor = clamp(1 - (speedKmh - taperStart) / (taperEnd - taperStart), 0, 1);
           }
 
-          const maxPowerKw = basePeakKw * modeScale * taperFactor * (boostActive ? 1.1 : 1.0);
+          const maxPowerKw = basePeakKw * modeScale * taperFactor * (boostActive ? 1.5 : 1.0);
           const peakTorque = (overtakeEngaged
             ? (spec.electricAttackTorqueNm ?? 475)
-            : (spec.electricPeakTorqueNm ?? 420)) * (boostActive ? 1.1 : 1.0);
+            : (spec.electricPeakTorqueNm ?? 420)) * (boostActive ? 1.5 : 1.0);
           const torqueFromPowerNm = (maxPowerKw * 1000 * input.throttle) / engineOmega;
           const motorTorqueNm = Math.min(peakTorque * modeScale * input.throttle * taperFactor, torqueFromPowerNm);
           const requestedKw = (motorTorqueNm * engineOmega) / 1000;
@@ -269,7 +269,7 @@ export function stepPowertrain(
         if (hasErs && allowHybridDeploy && gear >= 1 && input.brake < 0.1 && (boostActive || ersBatteryMj > 0.005)) {
           const modeScale = overtakeEngaged ? 1.0 : getErsDeployScale(input.ersMode);
           const speedLimitedKw = computeMgukAvailablePowerKw(speedKmh, overtakeEngaged, spec);
-          const requestedDeployKw = speedLimitedKw * modeScale * input.throttle * (boostActive ? 1.1 : 1.0);
+          const requestedDeployKw = speedLimitedKw * modeScale * input.throttle * (boostActive ? 1.5 : 1.0);
           if (boostActive) {
             mgukPowerKw = requestedDeployKw;
             ersBatteryMj = spec.ersCapacityMj;
