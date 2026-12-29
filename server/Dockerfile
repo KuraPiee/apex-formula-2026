@@ -3,6 +3,9 @@ FROM node:22-alpine
 
 WORKDIR /app
 
+# Colyseus bağımlılıkları için git gerekli (node:22-alpine içinde varsayılan değil)
+RUN apk add --no-cache git
+
 # Bağımlılıkları yükle (NODE_ENV=production olsa bile TypeScript ve @types paketleri dahil)
 COPY package.json ./
 RUN npm install --include=dev
