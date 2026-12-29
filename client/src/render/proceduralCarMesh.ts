@@ -2754,7 +2754,8 @@ export class ProceduralCarMesh {
       }
     }
 
-    this.steeringWheelGroup.rotation.z = -t.steerAngleRad * 2.15;
+    // Positive +Z rotation turns top of wheel toward -X (left), matching positive +Y front-wheel steer
+    this.steeringWheelGroup.rotation.z = t.steerAngleRad * 2.15;
 
     const brakeGlow = t.brake > 0.22 && t.speedKmh > 55 ? Math.min((t.brake - 0.18) * 1.15, 0.92) : 0;
     this.brakeGlowMat.opacity = brakeGlow;
@@ -2833,7 +2834,7 @@ export class ProceduralCarMesh {
   ): void {
     this.root.position.set(pos.x, pos.y, pos.z);
     this.root.rotation.set(0, yawRad, 0);
-    this.steeringWheelGroup.rotation.z = -steerRad * 2.15;
+    this.steeringWheelGroup.rotation.z = steerRad * 2.15;
 
     for (let i = 0; i < 4; i++) {
       const wSpec = CAR_SPEC_2026.wheels[i];

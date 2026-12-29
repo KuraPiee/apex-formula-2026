@@ -499,6 +499,7 @@ export class MainMenu {
             <button class="menu-tab-btn" data-tab="coklu">ÇOK OYUNCULU</button>
             <button class="menu-tab-btn" data-tab="ayarlar">AYARLAR</button>
           </nav>
+          <button class="feedback-header-btn" id="feedback-open-btn" title="Öneri, Hata veya Şikayet Gönder">GERİ BİLDİRİM</button>
           <button class="pilot-nick-btn" id="pilot-nick-btn" title="Pilot Profili / Nickname">
             <span class="pilot-nick-dot"></span>
             <span id="pilot-nick-label">${this.nickname}</span>
@@ -509,6 +510,7 @@ export class MainMenu {
       <div class="menu-stage" id="menu-stage"></div>
       <div class="menu-footer-hero menu-interactive" id="menu-footer-hero"></div>
       <div class="nick-modal-backdrop hidden menu-interactive" id="nick-modal"></div>
+      <div class="nick-modal-backdrop hidden menu-interactive" id="feedback-modal"></div>
     `;
 
     this.stageEl = this.menuRoot.querySelector('#menu-stage')!;
@@ -518,6 +520,7 @@ export class MainMenu {
     this.nickModalEl = this.menuRoot.querySelector('#nick-modal')!;
 
     this.nickPillBtnEl.addEventListener('click', () => this.openNicknameModal());
+    this.menuRoot.querySelector('#feedback-open-btn')!.addEventListener('click', () => this.openFeedbackModal());
 
     this.menuRoot.querySelectorAll<HTMLButtonElement>('.menu-tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1012,6 +1015,133 @@ export class MainMenu {
         this.nickModalEl.classList.add('hidden');
       }
     });
+  }
+
+  private openFeedbackModal(): void {
+    const modal = this.menuRoot.querySelector<HTMLElement>('#feedback-modal')!;
+    let category: 'oneri' | 'bug' | 'sikayet' | 'genel' = 'oneri';
+    let busy = false;
+    const circuitName = this.getSelectedCircuit()?.nameTr ?? this.selectedCircuitId;
+    const className = this.getVehicleClassMeta(this.selectedVehicleClass).nameTr;
+
+    const toHttpBase = (wsUrl: string): string =>
+      wsUrl
+        .replace(/^wss:\/\//i, 'https://')
+        .replace(/^ws:\/\//i, 'http://')
+        .replace(/\/+$/, '');
+
+    const render = (statusText = '', isOk = false): void => {
+      modal.innerHTML = `
+        <div class="nick-modal-card" style="width:min(460px,94vw);">
+          <div class="pause-title" style="font-size:26px;">GERİ BİLDİRİM</div>
+          <div class="pause-sub" style="margin:0;">Pist: <b>${circuitName}</b> · Araç: <b>${className}</b></div>
+          <div>
+            <div class="mp-field-label">Kategori</div>
+            <div class="fb-cat-grid">
+              <button class="fb-cat-btn ${category === 'oneri' ? 'active' : ''}" data-fbcat="oneri">Öneri</button>
+              <button class="fb-cat-btn ${category === 'bug' ? 'active' : ''}" data-fbcat="bug">Hata / Bug</button>
+              <button class="fb-cat-btn ${category === 'sikayet' ? 'active' : ''}" data-fbcat="sikayet">Şikayet</button>
+              <button class="fb-cat-btn ${category === 'genel' ? 'active' : ''}" data-fbcat="genel">Genel</button>
+            </div>
+          </div>
+          <div>
+            <div class="mp-field-label">Pilot Adı</div>
+            <input type="text" class="mp-input" id="fb-nick" maxlength="18" value="${this.nickname.replace(/"/g, '&quot;')}" />
+          </div>
+          <div>
+            <div class="mp-field-label" style="display:flex;justify-content:space-between;">
+              <span>Mesajın</span>
+              <span id="fb-count">0 / 1500</span>
+            </div>
+            <textarea class="fb-textarea" id="fb-msg" maxlength="1500" placeholder="Fikrini, karşılaştığın hatayı veya geliştirme önerini yaz..."></textarea>
+          </div>
+          <div id="fb-status" style="font-size:12px;min-height:16px;color:${isOk ? '#4ade80' : '#fca5a5'};">${statusText}</div>
+          <div class="mp-actions-row">
+            <button class="mp-btn primary" id="fb-send-btn" ${busy ? 'disabled' : ''}>${busy ? 'GÖNDERİLİYOR...' : 'GÖNDER'}</button>
+            <button class="mp-btn" style="flex:0 0 auto;" id="fb-close-btn">KAPAT</button>
+          </div>
+        </div>
+      `;
+
+      const msgEl = modal.querySelector<HTMLTextAreaElement>('#fb-msg')!;
+      const nickEl = modal.querySelector<HTMLInputElement>('#fb-nick')!;
+      const countEl = modal.querySelector('#fb-count')!;
+      const statusEl = modal.querySelector<HTMLElement>('#fb-status')!;
+      const sendBtn = modal.querySelector<HTMLButtonElement>('#fb-send-btn')!;
+
+      msgEl.addEventListener('input', () => {
+        countEl.textContent = `${msgEl.value.length} / 1500`;
+      });
+
+      modal.querySelectorAll<HTMLButtonElement>('[data-fbcat]').forEach((b) => {
+        b.addEventListener('click', () => {
+          category = b.dataset.fbcat as typeof category;
+          const prevMsg = msgEl.value;
+          const prevNick = nickEl.value;
+          render(statusText, isOk);
+          modal.querySelector<HTMLTextAreaElement>('#fb-msg')!.value = prevMsg;
+          modal.querySelector<HTMLInputElement>('#fb-nick')!.value = prevNick;
+          modal.querySelector('#fb-count')!.textContent = `${prevMsg.length} / 1500`;
+        });
+      });
+
+      modal.querySelector('#fb-close-btn')!.addEventListener('click', () => {
+        modal.classList.add('hidden');
+      });
+
+      sendBtn.addEventListener('click', async () => {
+        const message = msgEl.value.trim();
+        const nickname = nickEl.value.trim() || this.nickname || 'Pilot';
+        if (message.length < 5) {
+          statusEl.style.color = '#fca5a5';
+          statusEl.textContent = 'Lütfen en az 5 karakter yazın.';
+          return;
+        }
+        busy = true;
+        sendBtn.disabled = true;
+        sendBtn.textContent = 'GÖNDERİLİYOR...';
+        statusEl.style.color = '#9ca3af';
+        statusEl.textContent = 'Sunucuya iletiliyor...';
+
+        try {
+          const url = `${toHttpBase(this.getServerUrl())}/api/feedback`;
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              category,
+              nickname,
+              message,
+              circuit: circuitName,
+              vehicleClass: className,
+            }),
+          });
+          const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+          if (!resp.ok || !data.ok) {
+            statusEl.style.color = '#fca5a5';
+            statusEl.textContent =
+              resp.status === 429
+                ? data.error ?? 'Çok sık gönderim yaptın. Lütfen birkaç dakika bekle.'
+                : data.error ?? 'Mesaj gönderilemedi. Lütfen tekrar dene.';
+          } else {
+            statusEl.style.color = '#4ade80';
+            statusEl.textContent = 'Mesajın iletildi, teşekkürler!';
+            msgEl.value = '';
+            countEl.textContent = '0 / 1500';
+          }
+        } catch {
+          statusEl.style.color = '#fca5a5';
+          statusEl.textContent = 'Sunucuya ulaşılamadı. Lütfen biraz sonra tekrar dene.';
+        } finally {
+          busy = false;
+          sendBtn.disabled = false;
+          sendBtn.textContent = 'GÖNDER';
+        }
+      });
+    };
+
+    render();
+    modal.classList.remove('hidden');
   }
 
   private async refreshLeaderboard(): Promise<void> {

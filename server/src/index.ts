@@ -162,6 +162,134 @@ app.get('/api/leaderboard', (req, res) => {
   });
 });
 
+const FEEDBACK_WINDOW_MS = 10 * 60 * 1000;
+const FEEDBACK_MAX_PER_WINDOW = 4;
+const feedbackRateLimits = new Map<string, number[]>();
+
+const FEEDBACK_CATEGORIES: Readonly<Record<string, { label: string; color: number }>> = {
+  bug: { label: 'Hata / Bug', color: 0xe10600 },
+  sikayet: { label: 'Şikayet', color: 0xf59e0b },
+  oneri: { label: 'Öneri', color: 0x06b6d4 },
+  genel: { label: 'Genel', color: 0x10b981 },
+};
+
+function getClientIp(req: express.Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function checkFeedbackRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const prev = feedbackRateLimits.get(ip) ?? [];
+  const recent = prev.filter((ts) => now - ts < FEEDBACK_WINDOW_MS);
+  if (recent.length >= FEEDBACK_MAX_PER_WINDOW) {
+    feedbackRateLimits.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  feedbackRateLimits.set(ip, recent);
+  return true;
+}
+
+app.post('/api/feedback', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    category?: unknown;
+    nickname?: unknown;
+    message?: unknown;
+    circuit?: unknown;
+    vehicleClass?: unknown;
+  };
+
+  const rawCategory = typeof body.category === 'string' ? body.category.trim().toLowerCase() : 'genel';
+  const categoryKey = Object.prototype.hasOwnProperty.call(FEEDBACK_CATEGORIES, rawCategory)
+    ? rawCategory
+    : 'genel';
+  const catMeta = FEEDBACK_CATEGORIES[categoryKey];
+
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  if (message.length < 5 || message.length > 1500) {
+    res.status(400).json({
+      ok: false,
+      error: 'Mesaj 5–1500 karakter arasında olmalıdır.',
+    });
+    return;
+  }
+
+  const ip = getClientIp(req);
+  if (!checkFeedbackRateLimit(ip)) {
+    res.status(429).json({
+      ok: false,
+      error: 'Çok sık geri bildirim gönderdiniz. Lütfen birkaç dakika sonra tekrar deneyin.',
+    });
+    return;
+  }
+
+  const nickname =
+    typeof body.nickname === 'string' && body.nickname.trim()
+      ? body.nickname.trim().slice(0, 24)
+      : 'Anonim Pilot';
+  const circuit =
+    typeof body.circuit === 'string' && body.circuit.trim()
+      ? body.circuit.trim().slice(0, 40)
+      : '-';
+  const vehicleClass =
+    typeof body.vehicleClass === 'string' && body.vehicleClass.trim()
+      ? body.vehicleClass.trim().slice(0, 24)
+      : '-';
+
+  const webhookUrl = process.env.DISCORD_WEBHOOK_URL?.trim();
+  if (!webhookUrl) {
+    console.log(
+      `[Feedback][server_log] (${catMeta.label}) ${nickname} | ${circuit} / ${vehicleClass}: ${message}`,
+    );
+    res.status(200).json({ ok: true, delivered: 'server_log' });
+    return;
+  }
+
+  try {
+    const discordResp = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'Apex Formula 2026',
+        embeds: [
+          {
+            title: `${catMeta.label} — Yeni Geri Bildirim`,
+            description: message,
+            color: catMeta.color,
+            fields: [
+              { name: 'Pilot', value: nickname, inline: true },
+              { name: 'Kategori', value: catMeta.label, inline: true },
+              { name: 'Pist / Araç', value: `${circuit} / ${vehicleClass}`, inline: true },
+            ],
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      }),
+    });
+
+    if (!discordResp.ok) {
+      console.error('[Feedback] Discord webhook returned HTTP', discordResp.status);
+      res.status(502).json({
+        ok: false,
+        error: 'Geri bildirim şu anda iletilemedi. Lütfen daha sonra tekrar deneyin.',
+      });
+      return;
+    }
+
+    res.status(200).json({ ok: true, delivered: 'discord' });
+  } catch (err) {
+    console.error('[Feedback] Discord webhook error:', err);
+    res.status(502).json({
+      ok: false,
+      error: 'Geri bildirim sunucusuna ulaşılamadı. Lütfen daha sonra tekrar deneyin.',
+    });
+  }
+});
+
 const httpServer = http.createServer(app);
 const gameServer = new Server({
   transport: new WebSocketTransport({
