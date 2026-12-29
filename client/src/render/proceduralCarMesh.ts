@@ -20,6 +20,153 @@ const COMPOUND_COLORS: Record<TireCompound, string> = {
 
 const UP_Y = new THREE.Vector3(0, 1, 0);
 
+interface TeamAeroPackage {
+  sidepodStyle:
+    | 'bathtub'
+    | 'zeropod'
+    | 'downwash'
+    | 'undercut'
+    | 'stealth'
+    | 'torpedo'
+    | 'twintunnel'
+    | 'chimney'
+    | 'bullet'
+    | 'cannon';
+  airboxStyle:
+    | 'triangle'
+    | 'oval'
+    | 'rect_split'
+    | 'dual_arch'
+    | 'hex_stealth'
+    | 'teardrop'
+    | 'triple'
+    | 'tall_chimney'
+    | 'twin_nostril'
+    | 'wide_crown';
+  pylonStyle: 'monopylon' | 'swan_neck' | 'twin_vertical' | 'v_angle';
+  tWing: 'none' | 'single' | 'double' | 'arch' | 'bowtie';
+  vikingHorns: boolean;
+  haloWinglets: boolean;
+  floorSawtooth: boolean;
+  noseWhiskers: boolean;
+  gtTrim: 'canards' | 'hood_scoop' | 'louvers' | 'ducktail';
+}
+
+const TEAM_AERO_PACKAGES: Record<string, TeamAeroPackage> = {
+  'kizil-oklar': {
+    sidepodStyle: 'bathtub',
+    airboxStyle: 'triangle',
+    pylonStyle: 'monopylon',
+    tWing: 'double',
+    vikingHorns: true,
+    haloWinglets: false,
+    floorSawtooth: false,
+    noseWhiskers: true,
+    gtTrim: 'canards',
+  },
+  borealis: {
+    sidepodStyle: 'zeropod',
+    airboxStyle: 'oval',
+    pylonStyle: 'swan_neck',
+    tWing: 'none',
+    vikingHorns: false,
+    haloWinglets: true,
+    floorSawtooth: true,
+    noseWhiskers: true,
+    gtTrim: 'louvers',
+  },
+  alabaster: {
+    sidepodStyle: 'downwash',
+    airboxStyle: 'rect_split',
+    pylonStyle: 'twin_vertical',
+    tWing: 'single',
+    vikingHorns: false,
+    haloWinglets: true,
+    floorSawtooth: false,
+    noseWhiskers: false,
+    gtTrim: 'ducktail',
+  },
+  solstice: {
+    sidepodStyle: 'undercut',
+    airboxStyle: 'dual_arch',
+    pylonStyle: 'swan_neck',
+    tWing: 'double',
+    vikingHorns: true,
+    haloWinglets: false,
+    floorSawtooth: true,
+    noseWhiskers: false,
+    gtTrim: 'hood_scoop',
+  },
+  obsidian: {
+    sidepodStyle: 'stealth',
+    airboxStyle: 'hex_stealth',
+    pylonStyle: 'v_angle',
+    tWing: 'single',
+    vikingHorns: true,
+    haloWinglets: true,
+    floorSawtooth: true,
+    noseWhiskers: true,
+    gtTrim: 'canards',
+  },
+  valerian: {
+    sidepodStyle: 'torpedo',
+    airboxStyle: 'teardrop',
+    pylonStyle: 'monopylon',
+    tWing: 'arch',
+    vikingHorns: false,
+    haloWinglets: false,
+    floorSawtooth: false,
+    noseWhiskers: false,
+    gtTrim: 'ducktail',
+  },
+  meridian: {
+    sidepodStyle: 'twintunnel',
+    airboxStyle: 'triple',
+    pylonStyle: 'twin_vertical',
+    tWing: 'none',
+    vikingHorns: true,
+    haloWinglets: true,
+    floorSawtooth: false,
+    noseWhiskers: true,
+    gtTrim: 'louvers',
+  },
+  cobalt: {
+    sidepodStyle: 'chimney',
+    airboxStyle: 'tall_chimney',
+    pylonStyle: 'swan_neck',
+    tWing: 'single',
+    vikingHorns: false,
+    haloWinglets: false,
+    floorSawtooth: true,
+    noseWhiskers: false,
+    gtTrim: 'hood_scoop',
+  },
+  stratos: {
+    sidepodStyle: 'bullet',
+    airboxStyle: 'twin_nostril',
+    pylonStyle: 'monopylon',
+    tWing: 'bowtie',
+    vikingHorns: false,
+    haloWinglets: true,
+    floorSawtooth: false,
+    noseWhiskers: true,
+    gtTrim: 'canards',
+  },
+  aurelia: {
+    sidepodStyle: 'cannon',
+    airboxStyle: 'wide_crown',
+    pylonStyle: 'v_angle',
+    tWing: 'double',
+    vikingHorns: true,
+    haloWinglets: false,
+    floorSawtooth: true,
+    noseWhiskers: false,
+    gtTrim: 'hood_scoop',
+  },
+};
+
+const DEFAULT_TEAM_AERO: TeamAeroPackage = TEAM_AERO_PACKAGES['kizil-oklar'];
+
 interface LoftStation {
   z: number;
   yBottom: number;
@@ -850,10 +997,14 @@ export class ProceduralCarMesh {
 
   private vehicleClass: VehicleClassId = 'af26';
   private tireCompound: TireCompound = 'soft';
+  private currentTeamId = '';
   private readonly liveryMat: THREE.MeshPhysicalMaterial;
   private readonly primaryMat: THREE.MeshPhysicalMaterial;
   private readonly secondaryMat: THREE.MeshPhysicalMaterial;
   private readonly accentMat: THREE.MeshPhysicalMaterial;
+  private readonly sharedCarbonMat: THREE.MeshStandardMaterial;
+  private readonly sharedDarkCavityMat: THREE.MeshStandardMaterial;
+  private readonly sharedTitaniumMat: THREE.MeshStandardMaterial;
   private readonly haloMat: THREE.MeshStandardMaterial;
   private readonly haloPillarMat: THREE.MeshStandardMaterial;
   private readonly tireMat: THREE.MeshStandardMaterial;
@@ -869,6 +1020,12 @@ export class ProceduralCarMesh {
 
   private currentLiveryMap: THREE.CanvasTexture;
   private currentLiveryRough: THREE.CanvasTexture;
+
+  // Modular 3D per-team aero package groups (rebuilt & disposed cleanly on setTeam)
+  private readonly teamAf26AeroGroup = new THREE.Group();
+  private readonly teamRwPylonGroup = new THREE.Group();
+  private readonly teamAirboxGroup = new THREE.Group();
+  private readonly teamGtTrimGroup = new THREE.Group();
 
   // Shared core & class-swappable lofted body groups
   private readonly haloGroup = new THREE.Group();
@@ -1177,6 +1334,10 @@ export class ProceduralCarMesh {
       metalness: 0.2,
     });
 
+    this.sharedCarbonMat = carbonMat;
+    this.sharedDarkCavityMat = darkCavityMat;
+    this.sharedTitaniumMat = titaniumMat;
+
     this.ownedMaterials.push(
       this.liveryMat,
       this.primaryMat,
@@ -1327,15 +1488,8 @@ export class ProceduralCarMesh {
     }
     this.root.add(this.engineCoverSpineGroup);
 
-    // Roll-hoop Airbox Intake
-    const airbox = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.32, 18), this.accentMat));
-    airbox.rotation.x = Math.PI * 0.5;
-    airbox.position.set(0, 0.575, 0.20);
-    this.airboxGroup.add(airbox);
-    const airboxHole = new THREE.Mesh(new THREE.CircleGeometry(0.086, 16), darkCavityMat);
-    airboxHole.position.set(0, 0.575, 0.039);
-    airboxHole.rotation.y = Math.PI;
-    this.airboxGroup.add(airboxHole);
+    // Team-specific 3D airbox intake (rebuilt dynamically in rebuildTeamAeroPackage)
+    this.airboxGroup.add(this.teamAirboxGroup);
     this.root.add(this.airboxGroup);
 
     // Modern TV T-Cam Pod (AF26 & V10)
@@ -1392,34 +1546,10 @@ export class ProceduralCarMesh {
     this.formulaOnlyParts.push(crashCone, rearLed);
 
     // === 2B. SCULPTED LOFTED SIDEPODS & ERA-SPECIFIC BODYWORK ===
-    // (a) AF26 Sculpted Undercut Sidepods + Downwash Ramp + Louvers (NO sausages!)
+    // (a) AF26 Team-Specific 3D Sidepods, Intakes, Appendages & Floor Fences
+    this.af26BodyGroup.add(this.teamAf26AeroGroup);
     for (const side of [-1, 1]) {
-      const sidepodGeo = createLoftedBody(
-        [
-          { z: -0.44, yBottom: 0.05, yTop: 0.23, halfWidth: 0.19, offsetX: side * 0.44, crownPow: 2.8, lowerPow: 2.2, lowerPinch: 0.55, innerFlat: 0.65, sideSign: side },
-          { z: -0.24, yBottom: -0.02, yTop: 0.26, halfWidth: 0.27, offsetX: side * 0.49, crownPow: 2.6, lowerPow: 2.0, lowerPinch: 0.44, innerFlat: 0.65, sideSign: side },
-          { z: 0.12, yBottom: -0.075, yTop: 0.275, halfWidth: 0.29, offsetX: side * 0.50, crownPow: 2.6, lowerPow: 2.1, lowerPinch: 0.52, innerFlat: 0.6, sideSign: side },
-          { z: 0.58, yBottom: -0.085, yTop: 0.225, halfWidth: 0.265, offsetX: side * 0.47, crownPow: 2.4, lowerPow: 2.2, lowerPinch: 0.62, innerFlat: 0.5, sideSign: side },
-          { z: 1.12, yBottom: -0.085, yTop: 0.155, halfWidth: 0.20, offsetX: side * 0.36, crownPow: 2.2, lowerPow: 2.3, lowerPinch: 0.72, innerFlat: 0.4, sideSign: side },
-          { z: 1.56, yBottom: -0.08, yTop: 0.10, halfWidth: 0.11, offsetX: side * 0.22, crownPow: 2.0, lowerPow: 2.2, lowerPinch: 0.78 },
-        ],
-        20,
-      );
-      this.af26BodyGroup.add(cast(new THREE.Mesh(sidepodGeo, this.liveryMat)));
-
-      // Recessed dark radiator inlet scoop + carbon overbite lip + internal aero vane
-      const scoopFrame = cast(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.16, 0.08), carbonMat));
-      scoopFrame.position.set(side * 0.45, 0.148, -0.42);
-      const scoopHole = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.115, 0.086), darkCavityMat);
-      scoopHole.position.set(side * 0.45, 0.146, -0.43);
-      const scoopVane = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.014, 0.11), this.accentMat);
-      scoopVane.position.set(side * 0.45, 0.142, -0.44);
-      const scoopOverbite = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.02, 0.20), this.secondaryMat);
-      scoopOverbite.position.set(side * 0.46, 0.228, -0.40);
-      scoopOverbite.rotation.x = 0.08;
-      this.af26BodyGroup.add(scoopFrame, scoopHole, scoopVane, scoopOverbite);
-
-      // Floor edge wings & Venturi tunnel entrance fences
+      // Floor edge wings & Venturi tunnel entrance fences (shared base, enhanced by team packages)
       const edgeLip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.044, 1.88), this.accentMat);
       edgeLip.position.set(side * 0.78, -0.11, 0.34);
       const floorBlade = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.016, 0.78), carbonMat);
@@ -1776,6 +1906,7 @@ export class ProceduralCarMesh {
     greenCenter.position.set(0, 1.12, 0.24);
     this.gtCoupeGroup.add(greenCenter);
 
+    this.gtCoupeGroup.add(this.teamGtTrimGroup);
     this.gtCoupeGroup.visible = false;
     this.root.add(this.gtCoupeGroup);
 
@@ -2146,25 +2277,8 @@ export class ProceduralCarMesh {
     this.frontWingStubGroup.visible = false;
     this.root.add(this.frontWingStubGroup);
 
-    // === 6. CONTOURED REAR WINGS + SWAN-NECK PYLONS (ALL 4 ERAS INSIDE rearWingGroup) ===
-    const swanCurveL = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.075, 0.08, 1.88),
-      new THREE.Vector3(-0.075, 0.36, 1.92),
-      new THREE.Vector3(-0.075, 0.65, 1.95),
-      new THREE.Vector3(-0.075, 0.67, 2.08),
-      new THREE.Vector3(-0.075, 0.60, 2.08),
-    ]);
-    const swanCurveR = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.075, 0.08, 1.88),
-      new THREE.Vector3(0.075, 0.36, 1.92),
-      new THREE.Vector3(0.075, 0.65, 1.95),
-      new THREE.Vector3(0.075, 0.67, 2.08),
-      new THREE.Vector3(0.075, 0.60, 2.08),
-    ]);
-    this.rwAf26Group.add(
-      cast(new THREE.Mesh(new THREE.TubeGeometry(swanCurveL, 18, 0.018, 8, false), carbonMat)),
-      cast(new THREE.Mesh(new THREE.TubeGeometry(swanCurveR, 18, 0.018, 8, false), carbonMat)),
-    );
+    // === 6. CONTOURED REAR WINGS + TEAM-SPECIFIC PYLONS (ALL 4 ERAS INSIDE rearWingGroup) ===
+    this.rwAf26Group.add(this.teamRwPylonGroup);
 
     const beamLower = cast(new THREE.Mesh(createSweptAirfoilGeo(0.92, 0.20, 0.16, 0.024, 0.05, 0, 0.018), carbonMat));
     beamLower.position.set(0, 0.17, 2.08);
@@ -2516,8 +2630,442 @@ export class ProceduralCarMesh {
       this.wheelBrokenStubs.push(stub);
     }
 
+    this.rebuildTeamAeroPackage(team.id);
     this.setVehicleClass(vehicleClass);
     this.updateArticulatedLinks([false, false, false, false]);
+  }
+
+  private clearAndDisposeGroup(group: THREE.Group): void {
+    const toRemove = [...group.children];
+    for (const child of toRemove) {
+      child.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          (obj as THREE.Mesh).geometry.dispose();
+        }
+      });
+      group.remove(child);
+    }
+  }
+
+  /** Builds one of 10 distinct 3D Team Aero Packages (sidepods, airbox, wing pylons, appendages, GT trim). */
+  private rebuildTeamAeroPackage(teamId: string): void {
+    if (this.currentTeamId === teamId) return;
+    this.currentTeamId = teamId;
+    const pkg = TEAM_AERO_PACKAGES[teamId] ?? DEFAULT_TEAM_AERO;
+
+    this.clearAndDisposeGroup(this.teamAf26AeroGroup);
+    this.clearAndDisposeGroup(this.teamRwPylonGroup);
+    this.clearAndDisposeGroup(this.teamAirboxGroup);
+    this.clearAndDisposeGroup(this.teamGtTrimGroup);
+
+    const carbonMat = this.sharedCarbonMat;
+    const darkMat = this.sharedDarkCavityMat;
+    const tiMat = this.sharedTitaniumMat;
+    const cast = <T extends THREE.Object3D>(obj: T): T => {
+      obj.traverse((ch) => {
+        if ((ch as THREE.Mesh).isMesh) {
+          ch.castShadow = !this.isGhost;
+          ch.receiveShadow = !this.isGhost;
+        }
+      });
+      return obj;
+    };
+
+    // 1. DISTINCT 3D SIDEPOD SILHOUETTES (10 completely different sculpted concepts!)
+    for (const side of [-1, 1]) {
+      let stations: LoftStation[];
+      let inletW = 0.34;
+      let inletH = 0.14;
+      let inletY = 0.148;
+      let inletX = side * 0.45;
+
+      switch (pkg.sidepodStyle) {
+        case 'zeropod':
+          // Ultra-slim vertical Mercedes-style zero-pod tightly hugging monocoque
+          stations = [
+            { z: -0.36, yBottom: 0.02, yTop: 0.25, halfWidth: 0.095, offsetX: side * 0.34, crownPow: 2.6, lowerPow: 2.4, lowerPinch: 0.72 },
+            { z: -0.05, yBottom: -0.06, yTop: 0.28, halfWidth: 0.125, offsetX: side * 0.37, crownPow: 2.6, lowerPow: 2.2, lowerPinch: 0.65 },
+            { z: 0.48, yBottom: -0.08, yTop: 0.24, halfWidth: 0.12, offsetX: side * 0.35, crownPow: 2.4, lowerPow: 2.2, lowerPinch: 0.68 },
+            { z: 1.15, yBottom: -0.08, yTop: 0.14, halfWidth: 0.09, offsetX: side * 0.26, crownPow: 2.2, lowerPow: 2.2, lowerPinch: 0.78 },
+          ];
+          inletW = 0.14;
+          inletH = 0.22;
+          inletX = side * 0.34;
+          inletY = 0.14;
+          // Tall vertical side cooling gills
+          for (let g = 0; g < 6; g++) {
+            const vGill = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.14, 0.036), darkMat);
+            vGill.position.set(side * 0.46, 0.13, 0.08 + g * 0.12);
+            this.teamAf26AeroGroup.add(vGill);
+          }
+          break;
+        case 'bathtub':
+          // Wide sculpted Ferrari-style inwash bathtub sidepods
+          stations = [
+            { z: -0.44, yBottom: 0.04, yTop: 0.24, halfWidth: 0.23, offsetX: side * 0.48, crownPow: 3.1, lowerPow: 2.0, lowerPinch: 0.48, innerFlat: 0.55, sideSign: side },
+            { z: -0.14, yBottom: -0.04, yTop: 0.31, halfWidth: 0.34, offsetX: side * 0.54, crownPow: 3.2, lowerPow: 2.0, lowerPinch: 0.44, innerFlat: 0.55, sideSign: side },
+            { z: 0.36, yBottom: -0.08, yTop: 0.30, halfWidth: 0.33, offsetX: side * 0.53, crownPow: 3.0, lowerPow: 2.1, lowerPinch: 0.52, innerFlat: 0.5, sideSign: side },
+            { z: 0.96, yBottom: -0.085, yTop: 0.21, halfWidth: 0.24, offsetX: side * 0.42, crownPow: 2.6, lowerPow: 2.2, lowerPinch: 0.65 },
+            { z: 1.54, yBottom: -0.08, yTop: 0.12, halfWidth: 0.12, offsetX: side * 0.24, crownPow: 2.2, lowerPow: 2.2, lowerPinch: 0.78 },
+          ];
+          inletW = 0.42;
+          inletH = 0.13;
+          inletX = side * 0.50;
+          // Recessed dark bathtub cooling gully on top
+          const gully = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 0.92), darkMat);
+          gully.position.set(side * 0.52, 0.30, 0.30);
+          gully.rotation.x = 0.08;
+          this.teamAf26AeroGroup.add(gully);
+          break;
+        case 'stealth':
+          // Angular faceted stealth cannon shoulders
+          stations = [
+            { z: -0.46, yBottom: 0.02, yTop: 0.24, halfWidth: 0.22, offsetX: side * 0.48, crownPow: 4.8, lowerPow: 4.2, lowerPinch: 0.55 },
+            { z: -0.06, yBottom: -0.05, yTop: 0.32, halfWidth: 0.30, offsetX: side * 0.53, crownPow: 4.8, lowerPow: 4.2, lowerPinch: 0.50 },
+            { z: 0.62, yBottom: -0.08, yTop: 0.29, halfWidth: 0.28, offsetX: side * 0.48, crownPow: 4.6, lowerPow: 4.0, lowerPinch: 0.62 },
+            { z: 1.48, yBottom: -0.08, yTop: 0.19, halfWidth: 0.15, offsetX: side * 0.30, crownPow: 4.4, lowerPow: 3.8, lowerPinch: 0.74 },
+          ];
+          // Twin high dorsal stealth cannon blisters
+          const cannon = cast(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 1.38), this.secondaryMat));
+          cannon.position.set(side * 0.38, 0.32, 0.54);
+          cannon.rotation.x = 0.09;
+          this.teamAf26AeroGroup.add(cannon);
+          break;
+        case 'undercut':
+          // Deep extreme undercut Red Bull-style water-slide channel
+          stations = [
+            { z: -0.46, yBottom: 0.11, yTop: 0.25, halfWidth: 0.23, offsetX: side * 0.48, crownPow: 2.8, lowerPow: 1.8, lowerPinch: 0.30, innerFlat: 0.6, sideSign: side },
+            { z: -0.16, yBottom: 0.02, yTop: 0.28, halfWidth: 0.32, offsetX: side * 0.52, crownPow: 2.8, lowerPow: 1.8, lowerPinch: 0.32, innerFlat: 0.6, sideSign: side },
+            { z: 0.42, yBottom: -0.075, yTop: 0.22, halfWidth: 0.29, offsetX: side * 0.49, crownPow: 2.5, lowerPow: 2.0, lowerPinch: 0.48 },
+            { z: 1.18, yBottom: -0.085, yTop: 0.12, halfWidth: 0.20, offsetX: side * 0.34, crownPow: 2.2, lowerPow: 2.2, lowerPinch: 0.70 },
+          ];
+          inletW = 0.42;
+          inletH = 0.085;
+          inletY = 0.20;
+          inletX = side * 0.49;
+          const flick = cast(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.022, 0.46), this.accentMat));
+          flick.position.set(side * 0.68, 0.03, -0.34);
+          flick.rotation.z = side * 0.35;
+          this.teamAf26AeroGroup.add(flick);
+          break;
+        case 'cannon':
+          // Wide muscular bazooka shoulder cannons stretching to rear suspension
+          stations = [
+            { z: -0.42, yBottom: 0.03, yTop: 0.26, halfWidth: 0.22, offsetX: side * 0.47, crownPow: 2.4, lowerPow: 2.2, lowerPinch: 0.52 },
+            { z: 0.08, yBottom: -0.07, yTop: 0.34, halfWidth: 0.32, offsetX: side * 0.53, crownPow: 2.2, lowerPow: 2.1, lowerPinch: 0.50 },
+            { z: 0.85, yBottom: -0.08, yTop: 0.32, halfWidth: 0.28, offsetX: side * 0.46, crownPow: 2.1, lowerPow: 2.2, lowerPinch: 0.62 },
+            { z: 1.68, yBottom: -0.07, yTop: 0.24, halfWidth: 0.15, offsetX: side * 0.28, crownPow: 2.0, lowerPow: 2.2, lowerPinch: 0.74 },
+          ];
+          const tube = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.115, 1.38, 14), this.accentMat));
+          tube.rotation.x = Math.PI * 0.5;
+          tube.position.set(side * 0.36, 0.33, 0.82);
+          this.teamAf26AeroGroup.add(tube);
+          break;
+        case 'chimney':
+          // High-waisted pods + tall vertical twin cooling chimney stacks!
+          stations = [
+            { z: -0.42, yBottom: 0.03, yTop: 0.28, halfWidth: 0.22, offsetX: side * 0.48, crownPow: 3.4, lowerPow: 2.4, lowerPinch: 0.55 },
+            { z: 0.12, yBottom: -0.07, yTop: 0.33, halfWidth: 0.30, offsetX: side * 0.51, crownPow: 3.4, lowerPow: 2.4, lowerPinch: 0.56 },
+            { z: 0.78, yBottom: -0.08, yTop: 0.26, halfWidth: 0.24, offsetX: side * 0.42, crownPow: 3.0, lowerPow: 2.4, lowerPinch: 0.68 },
+            { z: 1.48, yBottom: -0.08, yTop: 0.14, halfWidth: 0.12, offsetX: side * 0.24, crownPow: 2.4, lowerPow: 2.2, lowerPinch: 0.78 },
+          ];
+          for (let c = 0; c < 2; c++) {
+            const stack = cast(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.18, 0.22), this.secondaryMat));
+            stack.position.set(side * 0.46, 0.37, 0.12 + c * 0.34);
+            const hole = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.16), darkMat);
+            hole.position.set(side * 0.46, 0.462, 0.12 + c * 0.34);
+            this.teamAf26AeroGroup.add(stack, hole);
+          }
+          break;
+        case 'twintunnel':
+          // Bi-deck twin-tunnel sidepod + elevated upper aero bridge wing!
+          stations = [
+            { z: -0.42, yBottom: -0.04, yTop: 0.17, halfWidth: 0.24, offsetX: side * 0.49, crownPow: 2.8, lowerPow: 2.4, lowerPinch: 0.65 },
+            { z: 0.16, yBottom: -0.08, yTop: 0.19, halfWidth: 0.29, offsetX: side * 0.51, crownPow: 2.8, lowerPow: 2.4, lowerPinch: 0.62 },
+            { z: 0.92, yBottom: -0.08, yTop: 0.14, halfWidth: 0.21, offsetX: side * 0.38, crownPow: 2.4, lowerPow: 2.4, lowerPinch: 0.72 },
+            { z: 1.52, yBottom: -0.08, yTop: 0.09, halfWidth: 0.11, offsetX: side * 0.22, crownPow: 2.0, lowerPow: 2.2, lowerPinch: 0.78 },
+          ];
+          const bridge = cast(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 1.18), this.accentMat));
+          bridge.position.set(side * 0.49, 0.28, 0.18);
+          bridge.rotation.x = 0.06;
+          const strut = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.12, 0.42), carbonMat);
+          strut.position.set(side * 0.62, 0.22, 0.10);
+          this.teamAf26AeroGroup.add(bridge, strut);
+          inletH = 0.11;
+          inletY = 0.08;
+          break;
+        case 'torpedo':
+          // Sleek rounded torpedo cigar pods
+          stations = [
+            { z: -0.44, yBottom: 0.03, yTop: 0.22, halfWidth: 0.18, offsetX: side * 0.44, crownPow: 1.7, lowerPow: 1.7, lowerPinch: 0.78 },
+            { z: 0.04, yBottom: -0.06, yTop: 0.27, halfWidth: 0.24, offsetX: side * 0.47, crownPow: 1.7, lowerPow: 1.7, lowerPinch: 0.75 },
+            { z: 0.78, yBottom: -0.08, yTop: 0.21, halfWidth: 0.18, offsetX: side * 0.39, crownPow: 1.7, lowerPow: 1.8, lowerPinch: 0.78 },
+            { z: 1.62, yBottom: -0.07, yTop: 0.11, halfWidth: 0.08, offsetX: side * 0.20, crownPow: 1.7, lowerPow: 1.8, lowerPinch: 0.85 },
+          ];
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.04, 1.48), this.accentMat);
+          rib.position.set(side * 0.48, 0.27, 0.28);
+          rib.rotation.x = 0.07;
+          this.teamAf26AeroGroup.add(rib);
+          break;
+        case 'bullet':
+          // Compact narrow bullet pods exposing huge floor deck
+          stations = [
+            { z: -0.34, yBottom: 0.02, yTop: 0.20, halfWidth: 0.14, offsetX: side * 0.40, crownPow: 2.0, lowerPow: 2.0, lowerPinch: 0.70 },
+            { z: 0.12, yBottom: -0.06, yTop: 0.23, halfWidth: 0.17, offsetX: side * 0.42, crownPow: 2.0, lowerPow: 2.0, lowerPinch: 0.68 },
+            { z: 0.82, yBottom: -0.08, yTop: 0.16, halfWidth: 0.13, offsetX: side * 0.32, crownPow: 2.0, lowerPow: 2.0, lowerPinch: 0.74 },
+            { z: 1.38, yBottom: -0.08, yTop: 0.08, halfWidth: 0.08, offsetX: side * 0.20, crownPow: 2.0, lowerPow: 2.0, lowerPinch: 0.82 },
+          ];
+          inletW = 0.22;
+          inletH = 0.12;
+          inletX = side * 0.40;
+          break;
+        case 'downwash':
+        default:
+          // Steep downwash ramp sidepods dropping sharply toward diffuser
+          stations = [
+            { z: -0.44, yBottom: 0.05, yTop: 0.25, halfWidth: 0.21, offsetX: side * 0.45, crownPow: 2.7, lowerPow: 2.2, lowerPinch: 0.52, innerFlat: 0.65, sideSign: side },
+            { z: -0.20, yBottom: -0.03, yTop: 0.29, halfWidth: 0.29, offsetX: side * 0.50, crownPow: 2.7, lowerPow: 2.0, lowerPinch: 0.44, innerFlat: 0.65, sideSign: side },
+            { z: 0.20, yBottom: -0.075, yTop: 0.26, halfWidth: 0.30, offsetX: side * 0.51, crownPow: 2.6, lowerPow: 2.1, lowerPinch: 0.52, innerFlat: 0.6, sideSign: side },
+            { z: 0.72, yBottom: -0.085, yTop: 0.15, halfWidth: 0.26, offsetX: side * 0.45, crownPow: 2.4, lowerPow: 2.2, lowerPinch: 0.64 },
+            { z: 1.48, yBottom: -0.08, yTop: 0.08, halfWidth: 0.12, offsetX: side * 0.24, crownPow: 2.0, lowerPow: 2.2, lowerPinch: 0.78 },
+          ];
+          break;
+      }
+
+      const podGeo = createLoftedBody(stations, 18);
+      this.teamAf26AeroGroup.add(cast(new THREE.Mesh(podGeo, this.liveryMat)));
+
+      // Matching team intake frame & recessed dark mouth
+      const inletZ = stations[0].z + 0.02;
+      const scoopFrame = cast(new THREE.Mesh(new THREE.BoxGeometry(inletW + 0.05, inletH + 0.04, 0.08), carbonMat));
+      scoopFrame.position.set(inletX, inletY, inletZ);
+      const scoopHole = new THREE.Mesh(new THREE.BoxGeometry(inletW, inletH, 0.086), darkMat);
+      scoopHole.position.set(inletX, inletY, inletZ - 0.008);
+      const scoopVane = new THREE.Mesh(new THREE.BoxGeometry(inletW + 0.02, 0.014, 0.11), this.accentMat);
+      scoopVane.position.set(inletX, inletY, inletZ - 0.015);
+      this.teamAf26AeroGroup.add(scoopFrame, scoopHole, scoopVane);
+
+      // Optional Signature Team Appendages
+      if (pkg.vikingHorns) {
+        const horn = cast(new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.20, 0.22), this.accentMat));
+        horn.position.set(side * 0.28, 0.46, -0.08);
+        horn.rotation.z = side * 0.36;
+        const hornTip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.16), carbonMat);
+        hornTip.position.set(side * 0.34, 0.56, -0.08);
+        this.teamAf26AeroGroup.add(horn, hornTip);
+      }
+
+      if (pkg.haloWinglets) {
+        const hw = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.016, 0.18), this.accentMat);
+        hw.position.set(side * 0.34, 0.59, -0.22);
+        hw.rotation.z = side * -0.18;
+        hw.rotation.y = side * -0.22;
+        this.teamAf26AeroGroup.add(hw);
+      }
+
+      if (pkg.floorSawtooth) {
+        for (let k = 0; k < 5; k++) {
+          const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.016, 0.09), this.accentMat);
+          tooth.position.set(side * 0.81, -0.10, -0.15 + k * 0.26);
+          tooth.rotation.y = side * 0.42;
+          this.teamAf26AeroGroup.add(tooth);
+        }
+      }
+
+      if (pkg.noseWhiskers) {
+        const whisker = cast(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.016, 0.14), this.accentMat));
+        whisker.position.set(side * 0.27, 0.02, -2.02);
+        whisker.rotation.x = -0.22;
+        whisker.rotation.z = side * -0.14;
+        this.teamAf26AeroGroup.add(whisker);
+      }
+    }
+
+    // 2. DISTINCT 3D AIRBOX / ROLL-HOOP INTAKE SHAPES
+    switch (pkg.airboxStyle) {
+      case 'triangle': {
+        const cone = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.19, 0.32, 3), this.accentMat));
+        cone.rotation.x = Math.PI * 0.5;
+        cone.position.set(0, 0.59, 0.20);
+        const hole = new THREE.Mesh(new THREE.CircleGeometry(0.08, 3), darkMat);
+        hole.position.set(0, 0.59, 0.036);
+        hole.rotation.y = Math.PI;
+        hole.rotation.z = -Math.PI * 0.5;
+        this.teamAirboxGroup.add(cone, hole);
+        break;
+      }
+      case 'oval': {
+        const oval = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.14, 0.32, 16), this.accentMat));
+        oval.rotation.x = Math.PI * 0.5;
+        oval.scale.set(0.68, 1.0, 1.28);
+        oval.position.set(0, 0.61, 0.20);
+        this.teamAirboxGroup.add(oval);
+        break;
+      }
+      case 'rect_split': {
+        const box = cast(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.15, 0.28), this.primaryMat));
+        box.position.set(0, 0.58, 0.20);
+        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.10, 0.02), darkMat);
+        hole.position.set(0, 0.58, 0.056);
+        const divider = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.14, 0.04), this.accentMat);
+        divider.position.set(0, 0.58, 0.055);
+        this.teamAirboxGroup.add(box, hole, divider);
+        break;
+      }
+      case 'dual_arch': {
+        const arch = cast(new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.038, 10, 18, Math.PI), this.accentMat));
+        arch.position.set(0, 0.50, 0.12);
+        const body = cast(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.24), this.secondaryMat));
+        body.position.set(0, 0.57, 0.25);
+        this.teamAirboxGroup.add(arch, body);
+        break;
+      }
+      case 'hex_stealth': {
+        const hex = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.34, 6), this.secondaryMat));
+        hex.rotation.x = Math.PI * 0.5;
+        hex.position.set(0, 0.60, 0.20);
+        const hexHole = new THREE.Mesh(new THREE.CircleGeometry(0.095, 6), darkMat);
+        hexHole.position.set(0, 0.60, 0.028);
+        hexHole.rotation.y = Math.PI;
+        this.teamAirboxGroup.add(hex, hexHole);
+        break;
+      }
+      case 'triple': {
+        const base = cast(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.26), this.primaryMat));
+        base.position.set(0, 0.58, 0.20);
+        for (const ox of [-0.11, 0, 0.11]) {
+          const slot = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.095, 0.02), darkMat);
+          slot.position.set(ox, 0.58, 0.068);
+          this.teamAirboxGroup.add(slot);
+        }
+        this.teamAirboxGroup.add(base);
+        break;
+      }
+      case 'tall_chimney': {
+        const box = cast(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.30), this.accentMat));
+        box.position.set(0, 0.62, 0.20);
+        const hole = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.18, 0.02), darkMat);
+        hole.position.set(0, 0.62, 0.048);
+        this.teamAirboxGroup.add(box, hole);
+        break;
+      }
+      case 'twin_nostril': {
+        for (const side of [-1, 1]) {
+          const pod = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.095, 0.30, 10), this.primaryMat));
+          pod.rotation.x = Math.PI * 0.5;
+          pod.position.set(side * 0.095, 0.58, 0.20);
+          const hole = new THREE.Mesh(new THREE.CircleGeometry(0.055, 10), darkMat);
+          hole.position.set(side * 0.095, 0.58, 0.048);
+          hole.rotation.y = Math.PI;
+          this.teamAirboxGroup.add(pod, hole);
+        }
+        break;
+      }
+      case 'wide_crown': {
+        const crown = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.30, 8), this.accentMat));
+        crown.rotation.x = Math.PI * 0.5;
+        crown.scale.set(1.25, 0.85, 1.0);
+        crown.position.set(0, 0.60, 0.20);
+        this.teamAirboxGroup.add(crown);
+        break;
+      }
+      case 'teardrop':
+      default: {
+        const airbox = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.32, 18), this.accentMat));
+        airbox.rotation.x = Math.PI * 0.5;
+        airbox.position.set(0, 0.575, 0.20);
+        const airboxHole = new THREE.Mesh(new THREE.CircleGeometry(0.086, 16), darkMat);
+        airboxHole.position.set(0, 0.575, 0.039);
+        airboxHole.rotation.y = Math.PI;
+        this.teamAirboxGroup.add(airbox, airboxHole);
+        break;
+      }
+    }
+
+    // 3. DISTINCT REAR WING PYLON ARCHITECTURES
+    if (pkg.pylonStyle === 'monopylon') {
+      const mono = cast(new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.58, 0.28), carbonMat));
+      mono.position.set(0, 0.34, 1.98);
+      this.teamRwPylonGroup.add(mono);
+    } else if (pkg.pylonStyle === 'twin_vertical') {
+      for (const side of [-1, 1]) {
+        const p = cast(new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.56, 0.26), carbonMat));
+        p.position.set(side * 0.12, 0.34, 1.98);
+        this.teamRwPylonGroup.add(p);
+      }
+    } else if (pkg.pylonStyle === 'v_angle') {
+      for (const side of [-1, 1]) {
+        const vPylon = cast(new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.60, 0.24), carbonMat));
+        vPylon.position.set(side * 0.13, 0.35, 1.98);
+        vPylon.rotation.z = side * -0.22;
+        this.teamRwPylonGroup.add(vPylon);
+      }
+    } else {
+      for (const side of [-1, 1]) {
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.075, 0.08, 1.88),
+          new THREE.Vector3(side * 0.075, 0.36, 1.92),
+          new THREE.Vector3(side * 0.075, 0.65, 1.95),
+          new THREE.Vector3(side * 0.075, 0.67, 2.08),
+          new THREE.Vector3(side * 0.075, 0.60, 2.08),
+        ]);
+        this.teamRwPylonGroup.add(
+          cast(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.018, 8, false), carbonMat)),
+        );
+      }
+    }
+
+    // 4. DISTINCT SHARK-FIN T-WING AERO APPENDAGES
+    if (pkg.tWing === 'single') {
+      const tw = cast(new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.018, 0.09), this.accentMat));
+      tw.position.set(0, 0.56, 1.54);
+      this.teamAf26AeroGroup.add(tw);
+    } else if (pkg.tWing === 'double') {
+      for (const y of [0.51, 0.59]) {
+        const tw = cast(new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.016, 0.08), this.accentMat));
+        tw.position.set(0, y, 1.54);
+        this.teamAf26AeroGroup.add(tw);
+      }
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.14, 0.08), carbonMat);
+      post.position.set(0, 0.54, 1.54);
+      this.teamAf26AeroGroup.add(post);
+    } else if (pkg.tWing === 'arch') {
+      const arch = cast(new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.014, 8, 20, Math.PI), this.accentMat));
+      arch.position.set(0, 0.44, 1.54);
+      this.teamAf26AeroGroup.add(arch);
+    } else if (pkg.tWing === 'bowtie') {
+      for (const side of [-1, 1]) {
+        const wing = cast(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.018, 0.11), this.accentMat));
+        wing.position.set(side * 0.21, 0.57, 1.54);
+        wing.rotation.z = side * 0.20;
+        this.teamAf26AeroGroup.add(wing);
+      }
+    }
+
+    // 5. SUBTLE SAFETY GT TRIM VARIATIONS PER TEAM
+    if (pkg.gtTrim === 'hood_scoop') {
+      const scoop = cast(new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.07, 0.56), this.accentMat));
+      scoop.position.set(0, 0.48, -1.24);
+      this.teamGtTrimGroup.add(scoop);
+    } else if (pkg.gtTrim === 'ducktail') {
+      const lip = cast(new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.09, 0.14), this.accentMat));
+      lip.position.set(0, 0.49, 2.20);
+      lip.rotation.x = -0.35;
+      this.teamGtTrimGroup.add(lip);
+    } else if (pkg.gtTrim === 'louvers') {
+      for (let i = 0; i < 4; i++) {
+        const lv = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.02, 0.07), tiMat);
+        lv.position.set(0, 0.46 - i * 0.012, -1.48 + i * 0.16);
+        this.teamGtTrimGroup.add(lv);
+      }
+    } else {
+      for (const side of [-1, 1]) {
+        const dive = cast(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.022, 0.28), this.accentMat));
+        dive.position.set(side * 0.94, -0.02, -2.02);
+        dive.rotation.x = -0.32;
+        this.teamGtTrimGroup.add(dive);
+      }
+    }
   }
 
   public getVehicleClass(): VehicleClassId {
@@ -3298,6 +3846,9 @@ export class ProceduralCarMesh {
       oldFin.dispose();
     }
     this.ownedTextures.push(newNose, newFin);
+
+    // Rebuild team-specific 3D aero bodywork package!
+    this.rebuildTeamAeroPackage(team.id);
   }
 
   private applyDamageVisualsInternal(
@@ -3477,6 +4028,10 @@ export class ProceduralCarMesh {
   }
 
   public dispose(): void {
+    this.clearAndDisposeGroup(this.teamAf26AeroGroup);
+    this.clearAndDisposeGroup(this.teamRwPylonGroup);
+    this.clearAndDisposeGroup(this.teamAirboxGroup);
+    this.clearAndDisposeGroup(this.teamGtTrimGroup);
     this.ghostOriginalMaterials.clear();
     this.ghostOriginalShadows.clear();
     this.currentLiveryMap.dispose();

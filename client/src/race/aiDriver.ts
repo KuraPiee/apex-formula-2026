@@ -68,6 +68,7 @@ const DIFFICULTY_PARAMS: Record<AiDifficulty, DifficultyParams> = {
 export interface AiCarState {
   id: string;
   team: TeamSpec;
+  vehicleClass: VehicleClassId;
   driverName: string;
   driverCode: string;
   driverNumber: number;
@@ -116,6 +117,7 @@ export interface AiStandingSnapshot {
   finishTimeSec: number | null;
   dnf: boolean;
   dnfReason: string;
+  vehicleClass: VehicleClassId;
 }
 
 export interface AiCollisionResult {
@@ -136,6 +138,12 @@ export interface SafetyCarFollowState {
 
 const MAX_LANE_CHANGE_SPEED = 2.6; // m/s smooth non-zig-zag steering cap
 const START_HOLD_LANE_METERS = 110; // hold grid lane cleanly off the start
+const AI_ALLOWED_CLASSES: readonly VehicleClassId[] = [
+  'af26',
+  'classic_v10',
+  'classic_v12',
+  'electric_fe',
+];
 
 export class AiDriverManager {
   private readonly scene: THREE.Scene;
@@ -143,7 +151,6 @@ export class AiDriverManager {
   private readonly cars: AiCarState[] = [];
   private circuit: BuiltCircuit | null = null;
   private difficulty: AiDifficulty = 'normal';
-  private vehicleClass: VehicleClassId = 'af26';
   private totalLaps = 3;
   private raceElapsedSec = 0;
 
@@ -174,9 +181,11 @@ export class AiDriverManager {
   }
 
   public setVehicleClass(classId: VehicleClassId): void {
-    this.vehicleClass = classId;
+    const safeClass: VehicleClassId = classId === 'safety_gt' ? 'af26' : classId;
     for (const car of this.cars) {
-      car.mesh.setVehicleClass(classId);
+      car.vehicleClass = safeClass;
+      car.mesh.setVehicleClass(safeClass);
+      car.mesh.setTeam(car.team);
     }
   }
 
@@ -186,20 +195,33 @@ export class AiDriverManager {
     difficulty: AiDifficulty,
     totalLaps: number,
     rivalCount = 7,
-    vehicleClass: VehicleClassId = 'af26',
+    _vehicleClass: VehicleClassId = 'af26',
   ): void {
     this.dispose();
     this.circuit = circuit;
     this.difficulty = difficulty;
-    this.vehicleClass = vehicleClass;
     this.totalLaps = totalLaps;
     this.raceElapsedSec = 0;
 
     const otherTeams = FICTIONAL_TEAMS.filter((t) => t.id !== playerTeamId);
     const count = Math.min(rivalCount, otherTeams.length, circuit.gridSlots.length - 1);
 
+    // Shuffle allowed non-safety-car classes so every race features a vibrant mixed grid
+    const classBag: VehicleClassId[] = [];
+    while (classBag.length < count) {
+      const round = [...AI_ALLOWED_CLASSES];
+      for (let k = round.length - 1; k > 0; k--) {
+        const r = Math.floor(Math.random() * (k + 1));
+        const tmp = round[k];
+        round[k] = round[r];
+        round[r] = tmp;
+      }
+      classBag.push(...round);
+    }
+
     for (let i = 0; i < count; i++) {
       const team = otherTeams[i];
+      const aiClass = classBag[i];
       const driver = team.drivers[0];
       const slotIdx = i;
       const slot = circuit.gridSlots[slotIdx];
@@ -211,7 +233,8 @@ export class AiDriverManager {
       const safeMaxLat = startSample.roadWidth * 0.36;
       const startLat = Math.max(-safeMaxLat, Math.min(safeMaxLat, col * Math.min(2.6, startSample.roadWidth * 0.22)));
 
-      const mesh = new ProceduralCarMesh(team, this.pbr, this.vehicleClass);
+      const mesh = new ProceduralCarMesh(team, this.pbr, aiClass);
+      mesh.setTeam(team);
       this.scene.add(mesh.root);
 
       const baseLineOffset = ((i % 3) - 1) * 0.85;
@@ -221,6 +244,7 @@ export class AiDriverManager {
       const state: AiCarState = {
         id: `ai-${team.id}`,
         team,
+        vehicleClass: aiClass,
         driverName: driver.name,
         driverCode: driver.code,
         driverNumber: driver.number,
@@ -665,17 +689,15 @@ export class AiDriverManager {
       if (car.speedMs < targetSpeed) {
         const dragFactor = Math.max(0.28, 1 - (car.speedMs / 100) * 0.62);
         const classBoost =
-          this.vehicleClass === 'classic_v10'
-            ? 1.12
-            : this.vehicleClass === 'classic_v12'
-              ? 1.04
-              : this.vehicleClass === 'safety_gt'
-                ? 0.86
-                : this.vehicleClass === 'electric_fe'
-                  ? car.speedMs < 32
-                    ? 1.25
-                    : 0.9
-                  : 1.0;
+          car.vehicleClass === 'classic_v10'
+            ? 1.04
+            : car.vehicleClass === 'classic_v12'
+              ? 1.02
+              : car.vehicleClass === 'electric_fe'
+                ? car.speedMs < 32
+                  ? 1.1
+                  : 0.96
+                : 1.0;
         const launchBoost = car.speedMs < 24 ? diff.reactionBoost : 1.0;
         const accel = diff.accelMs2 * dragFactor * launchBoost * classBoost;
         car.speedMs = Math.min(targetSpeed, car.speedMs + accel * safeDt);
@@ -780,6 +802,7 @@ export class AiDriverManager {
       finishTimeSec: car.finishTimeSec,
       dnf: car.dnf,
       dnfReason: car.dnfReason,
+      vehicleClass: car.vehicleClass,
     }));
   }
 

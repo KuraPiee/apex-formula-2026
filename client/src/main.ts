@@ -772,21 +772,19 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Launch simultaneously when host starts online race
+  // Launch simultaneously when host starts online race — each player keeps THEIR OWN chosen car & team!
   mpClient.onRaceStart((startCfg) => {
     const feature = mainMenu.getCircuitFeatureById(startCfg.circuitId) ?? mainMenu.getDefaultFeature();
     if (!feature) return;
-    const validClass = (startCfg.vehicleClass in VEHICLE_SPECS
-      ? startCfg.vehicleClass
-      : 'af26') as VehicleClassId;
     const weather = (['day', 'sunset', 'night', 'rain'].includes(startCfg.weather)
       ? startCfg.weather
       : 'day') as WeatherPreset;
+    const ownCfg = mainMenu.getSelectedConfig();
     startRace({
       feature,
       circuitId: startCfg.circuitId,
-      vehicleClass: validClass,
-      team: activeTeam,
+      vehicleClass: ownCfg?.vehicleClass ?? activeVehicleClass,
+      team: ownCfg?.team ?? activeTeam,
       tireCompound: activeTireCompound,
       weather,
       sessionMode: 'race',
@@ -799,6 +797,7 @@ async function bootstrap(): Promise<void> {
       quality: sceneManager.getQuality(),
       masterVolume: soundEngine.getVolume(),
       isMultiplayer: true,
+      setup: mainMenu.getSetupForCircuit(startCfg.circuitId),
     });
   });
 
@@ -1260,6 +1259,7 @@ async function bootstrap(): Promise<void> {
           const team = FICTIONAL_TEAMS.find((t) => t.id === r.teamId) ?? FICTIONAL_TEAMS[1];
           const vc = (r.vehicleClass in VEHICLE_SPECS ? r.vehicleClass : 'af26') as VehicleClassId;
           const mesh = new ProceduralCarMesh(team, pbrTextures, vc);
+          mesh.setTeam(team);
           sceneManager.scene.add(mesh.root);
           const labelEl = document.createElement('div');
           labelEl.className = 'mp-nametag';
@@ -1267,6 +1267,17 @@ async function bootstrap(): Promise<void> {
           nametagLayer.appendChild(labelEl);
           vis = { mesh, labelEl, teamId: r.teamId, vehicleClass: r.vehicleClass };
           remoteCars.set(r.sessionId, vis);
+        } else {
+          if (vis.vehicleClass !== r.vehicleClass) {
+            const vc = (r.vehicleClass in VEHICLE_SPECS ? r.vehicleClass : 'af26') as VehicleClassId;
+            vis.mesh.setVehicleClass(vc);
+            vis.vehicleClass = r.vehicleClass;
+          }
+          if (vis.teamId !== r.teamId) {
+            const team = FICTIONAL_TEAMS.find((t) => t.id === r.teamId) ?? FICTIONAL_TEAMS[1];
+            vis.mesh.setTeam(team);
+            vis.teamId = r.teamId;
+          }
         }
         vis.mesh.syncSimplePose(r.pos, 0, r.wheelSpin, r.steerRad);
         vis.mesh.root.quaternion.set(r.quat.x, r.quat.y, r.quat.z, r.quat.w);

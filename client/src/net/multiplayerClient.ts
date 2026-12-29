@@ -399,6 +399,11 @@ export class MultiplayerClient {
     this.room.send('set_ready', { ready });
   }
 
+  setPlayerCar(vehicleClass: string, teamId: string): void {
+    if (!this.room) return;
+    this.room.send('set_player_car', { vehicleClass, teamId });
+  }
+
   updateSettings(partial: RoomSettingsPartial): void {
     if (!this.room) return;
     this.room.send('update_settings', partial);

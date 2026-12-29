@@ -225,6 +225,25 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
       player.ready = Boolean(payload?.ready);
     });
 
+    this.onMessage(
+      'set_player_car',
+      (client, payload: { vehicleClass?: unknown; teamId?: unknown } | undefined) => {
+        if (this.state.phase !== 'lobby' || !payload) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+
+        if (
+          typeof payload.vehicleClass === 'string' &&
+          ALLOWED_CLASSES.has(payload.vehicleClass)
+        ) {
+          player.vehicleClass = payload.vehicleClass;
+        }
+        if (typeof payload.teamId === 'string' && payload.teamId.trim()) {
+          player.teamId = payload.teamId.trim().slice(0, 32);
+        }
+      },
+    );
+
     this.onMessage('update_settings', (client, payload: LobbySettingsPayload | undefined) => {
       if (client.sessionId !== this.state.hostSessionId || !payload) return;
       if (this.state.phase !== 'lobby') return;
@@ -237,9 +256,6 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
       }
       if (typeof payload.vehicleClass === 'string' && ALLOWED_CLASSES.has(payload.vehicleClass)) {
         this.state.vehicleClass = payload.vehicleClass;
-        this.state.players.forEach((p) => {
-          p.vehicleClass = this.state.vehicleClass;
-        });
       }
       if (payload.totalLaps !== undefined) {
         this.state.totalLaps = clampInt(payload.totalLaps, 1, 70, this.state.totalLaps);

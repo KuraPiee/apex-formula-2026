@@ -2098,18 +2098,34 @@ export class MainMenu {
     const circuitOpts = this.circuits
       .map((c) => `<option value="${c.id}" ${c.id === snap.circuitId ? 'selected' : ''}>${c.nameTr} (${c.countryTr})</option>`)
       .join('');
-    const classOpts = VEHICLE_CLASSES.map(
-      (vc) => `<option value="${vc.id}" ${vc.id === snap.vehicleClass ? 'selected' : ''}>${vc.nameTr}</option>`,
+    const myClassOpts = VEHICLE_CLASSES.map(
+      (vc) => `<option value="${vc.id}" ${vc.id === this.selectedVehicleClass ? 'selected' : ''}>${vc.nameTr}</option>`,
+    ).join('');
+    const myTeamOpts = FICTIONAL_TEAMS.map(
+      (t) => `<option value="${t.id}" ${t.id === this.selectedTeam.id ? 'selected' : ''}>${t.code} — ${t.name}</option>`,
     ).join('');
 
+    const shortClassTag = (vcId: string): string => {
+      if (vcId === 'classic_v10') return 'V10';
+      if (vcId === 'classic_v12') return 'V12';
+      if (vcId === 'electric_fe') return 'GEN3';
+      if (vcId === 'safety_gt') return 'GT GÜVENLİK';
+      return 'AF26';
+    };
+
     const playerRows = snap.players
-      .map(
-        (p) => `
+      .map((p) => {
+        const tm = FICTIONAL_TEAMS.find((t) => t.id === p.teamId);
+        const clsLbl = shortClassTag(p.vehicleClass);
+        return `
       <div class="mp-player-row ${p.sessionId === snap.hostSessionId ? 'is-host' : ''}">
-        <span><b>${p.name}</b> ${p.sessionId === snap.hostSessionId ? '(HOST)' : ''}</span>
-        <span style="color:${p.ready ? '#4ade80' : '#9ca3af'};font-size:11px;font-weight:700;">${p.sessionId === snap.hostSessionId ? 'HOST' : p.ready ? 'HAZIR' : 'BEKLİYOR'}</span>
-      </div>`,
-      )
+        <span style="display:flex;align-items:center;gap:6px;min-width:0;">
+          <span style="display:inline-block;width:4px;height:14px;background:${tm?.primaryColor ?? '#64748b'};transform:skewX(-12deg);flex:0 0 auto;"></span>
+          <span><b>${p.name}</b>${p.sessionId === snap.hostSessionId ? ' (HOST)' : ''} <span style="color:#9ca3af;font-size:10px;font-weight:700;">• ${clsLbl} • ${tm?.code ?? 'APX'}</span></span>
+        </span>
+        <span style="color:${p.ready ? '#4ade80' : '#9ca3af'};font-size:11px;font-weight:700;flex:0 0 auto;">${p.sessionId === snap.hostSessionId ? 'HOST' : p.ready ? 'HAZIR' : 'BEKLİYOR'}</span>
+      </div>`;
+      })
       .join('');
 
     const chatRows = snap.chat
@@ -2133,15 +2149,22 @@ export class MainMenu {
               <button class="mp-btn" style="flex:0 0 auto;padding:8px 14px;" id="mp-copy-btn">KOPYALA</button>
             </div>
 
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 10px;background:rgba(225,6,0,0.08);border:1px solid rgba(225,6,0,0.28);border-radius:2px;">
+              <div>
+                <div class="mp-field-label" style="color:#fecaca;">Senin Aracın</div>
+                <select class="mp-select" id="mp-my-class-sel">${myClassOpts}</select>
+              </div>
+              <div>
+                <div class="mp-field-label" style="color:#fecaca;">Senin Takımın</div>
+                <select class="mp-select" id="mp-my-team-sel">${myTeamOpts}</select>
+              </div>
+            </div>
+
             <div>
               <div class="mp-field-label">Pist</div>
               <select class="mp-select" id="mp-circuit-sel" ${isHost ? '' : 'disabled'}>${circuitOpts}</select>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr 78px;gap:8px;">
-              <div>
-                <div class="mp-field-label">Araç Sınıfı</div>
-                <select class="mp-select" id="mp-class-sel" ${isHost ? '' : 'disabled'}>${classOpts}</select>
-              </div>
+            <div style="display:grid;grid-template-columns:1fr 88px;gap:8px;">
               <div>
                 <div class="mp-field-label">Hava</div>
                 <select class="mp-select" id="mp-weather-sel" ${isHost ? '' : 'disabled'}>
@@ -2246,15 +2269,27 @@ export class MainMenu {
       if (btn) btn.textContent = 'KOPYALANDI';
     });
 
+    // Independent per-player car & team selection (BOTH Host and Guests!)
+    this.stageEl.querySelector<HTMLSelectElement>('#mp-my-class-sel')?.addEventListener('change', (e) => {
+      const cls = (e.target as HTMLSelectElement).value as VehicleClassId;
+      this.selectedVehicleClass = cls;
+      saveUserPrefs({ vehicleClass: cls });
+      this.callbacks.onSelectVehicleClass(cls);
+      this.mpClient.setPlayerCar(cls, this.selectedTeam.id);
+    });
+    this.stageEl.querySelector<HTMLSelectElement>('#mp-my-team-sel')?.addEventListener('change', (e) => {
+      const team = FICTIONAL_TEAMS.find((t) => t.id === (e.target as HTMLSelectElement).value);
+      if (team) {
+        this.selectedTeam = team;
+        saveUserPrefs({ teamId: team.id });
+        this.callbacks.onSelectTeam(team);
+        this.mpClient.setPlayerCar(this.selectedVehicleClass, team.id);
+      }
+    });
+
     if (isHost) {
       this.stageEl.querySelector<HTMLSelectElement>('#mp-circuit-sel')?.addEventListener('change', (e) => {
         this.mpClient.updateSettings({ circuitId: (e.target as HTMLSelectElement).value });
-      });
-      this.stageEl.querySelector<HTMLSelectElement>('#mp-class-sel')?.addEventListener('change', (e) => {
-        const cls = (e.target as HTMLSelectElement).value as VehicleClassId;
-        this.selectedVehicleClass = cls;
-        this.callbacks.onSelectVehicleClass(cls);
-        this.mpClient.updateSettings({ vehicleClass: cls });
       });
       this.stageEl.querySelector<HTMLSelectElement>('#mp-weather-sel')?.addEventListener('change', (e) => {
         this.mpClient.updateSettings({ weather: (e.target as HTMLSelectElement).value });
