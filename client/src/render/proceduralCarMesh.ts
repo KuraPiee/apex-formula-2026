@@ -7,7 +7,11 @@ import {
   type VehicleClassId,
 } from '@apex/shared';
 import type { PbrTextureSet } from './pbrTextures.js';
-import { loadNormalizedGlbCar, resolveGlbModelKey } from './glbCarLoader.js';
+import {
+  loadArticulatedGlbCar,
+  resolveGlbModelKey,
+  type ArticulatedGlbCar,
+} from './glbCarLoader.js';
 
 export type TireCompound = 'soft' | 'medium' | 'hard' | 'inter' | 'wet';
 
@@ -1028,15 +1032,12 @@ export class ProceduralCarMesh {
   private readonly teamAirboxGroup = new THREE.Group();
   private readonly teamGtTrimGroup = new THREE.Group();
 
-  // Real Sketchfab GLB model swap container (hides proceduralGroup cleanly when loaded)
+  // Real Sketchfab GLB articulated rig container (swaps cleanly over proceduralGroup)
   private readonly proceduralGroup = new THREE.Group();
   private readonly glbContainerGroup = new THREE.Group();
-  private activeGlbInstance: THREE.Group | null = null;
+  private activeGlbRig: ArticulatedGlbCar | null = null;
   private activeGlbKey: string | null = null;
   private glbRequestToken = 0;
-  private glbFrontWingNodes: THREE.Object3D[] = [];
-  private glbRearWingNodes: THREE.Object3D[] = [];
-  private glbHelmetNodes: THREE.Object3D[] = [];
   private disposed = false;
 
   // Shared core & class-swappable lofted body groups
@@ -2664,11 +2665,11 @@ export class ProceduralCarMesh {
   }
 
   public hasActiveGlb(): boolean {
-    return this.activeGlbInstance !== null;
+    return this.activeGlbRig !== null;
   }
 
   private syncGlbVisibility(): void {
-    const showGlb = this.activeGlbInstance !== null;
+    const showGlb = this.activeGlbRig !== null;
     this.proceduralGroup.visible = !showGlb;
     this.glbContainerGroup.visible = showGlb;
     // Keep our live 512x256 OLED steering wheel + gloved hands visible in Cockpit view even on GLB cars
@@ -2676,18 +2677,17 @@ export class ProceduralCarMesh {
     this.steeringWheelGroup.visible = showWheel;
     this.leftForearm.visible = showWheel;
     this.rightForearm.visible = showWheel;
-    for (const hn of this.glbHelmetNodes) {
-      hn.visible = !this.isCockpitView;
+    if (this.activeGlbRig) {
+      for (const hn of this.activeGlbRig.helmetNodes) {
+        hn.visible = !this.isCockpitView;
+      }
     }
   }
 
   private clearActiveGlb(): void {
-    this.glbFrontWingNodes = [];
-    this.glbRearWingNodes = [];
-    this.glbHelmetNodes = [];
-    if (this.activeGlbInstance) {
-      this.glbContainerGroup.remove(this.activeGlbInstance);
-      this.activeGlbInstance = null;
+    if (this.activeGlbRig) {
+      this.glbContainerGroup.remove(this.activeGlbRig.root);
+      this.activeGlbRig = null;
     }
     this.activeGlbKey = null;
     this.syncGlbVisibility();
@@ -2695,7 +2695,7 @@ export class ProceduralCarMesh {
 
   private refreshGlbModel(): void {
     const desiredKey = resolveGlbModelKey(this.vehicleClass, this.currentTeamId);
-    if (desiredKey === this.activeGlbKey && (desiredKey === null || this.activeGlbInstance !== null)) {
+    if (desiredKey === this.activeGlbKey && (desiredKey === null || this.activeGlbRig !== null)) {
       this.syncGlbVisibility();
       return;
     }
@@ -2706,36 +2706,21 @@ export class ProceduralCarMesh {
       return;
     }
 
-    // Keep previous procedural/GLB visible until new GLB finishes loading (zero blink!)
+    // Keep previous procedural/GLB visible until new articulated GLB finishes decoding
     this.activeGlbKey = desiredKey;
-    void loadNormalizedGlbCar(desiredKey).then((cloned) => {
+    void loadArticulatedGlbCar(desiredKey).then((rig) => {
       if (this.disposed || token !== this.glbRequestToken) return;
-      if (!cloned) {
+      if (!rig) {
         this.clearActiveGlb();
         return;
       }
 
-      if (this.activeGlbInstance) {
-        this.glbContainerGroup.remove(this.activeGlbInstance);
+      if (this.activeGlbRig) {
+        this.glbContainerGroup.remove(this.activeGlbRig.root);
       }
-      this.glbFrontWingNodes = [];
-      this.glbRearWingNodes = [];
-      this.glbHelmetNodes = [];
-
-      cloned.traverse((obj) => {
-        if (!obj.name) return;
-        const lower = obj.name.toLowerCase();
-        if (lower.includes('frontwing') || lower.includes('frontspoiler')) {
-          this.glbFrontWingNodes.push(obj);
-        } else if (lower.includes('rearwing') || lower.includes('rearspoiler')) {
-          this.glbRearWingNodes.push(obj);
-        } else if (lower.includes('helmet') || lower.includes('driver')) {
-          this.glbHelmetNodes.push(obj);
-        }
-      });
 
       if (this.isGhost && this.ghostMat) {
-        cloned.traverse((obj) => {
+        rig.root.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const m = obj as THREE.Mesh;
             m.material = this.ghostMat!;
@@ -2745,8 +2730,8 @@ export class ProceduralCarMesh {
         });
       }
 
-      this.activeGlbInstance = cloned;
-      this.glbContainerGroup.add(cloned);
+      this.activeGlbRig = rig;
+      this.glbContainerGroup.add(rig.root);
       this.syncGlbVisibility();
     });
   }
@@ -4005,12 +3990,29 @@ export class ProceduralCarMesh {
       this.wheelBrokenStubs[i].visible = wDetached[i];
     }
 
-    // Mirror detachment onto any named GLB wing nodes when present
-    if (this.glbFrontWingNodes.length > 0) {
-      for (const n of this.glbFrontWingNodes) n.visible = !fwDetached;
-    }
-    if (this.glbRearWingNodes.length > 0) {
-      for (const n of this.glbRearWingNodes) n.visible = !rwDetached;
+    // Mirror full detachment + skew onto articulated real GLB parts
+    if (this.activeGlbRig) {
+      const rig = this.activeGlbRig;
+      rig.frontWingGroup.visible = !fwDetached;
+      rig.rearWingGroup.visible = !rwDetached;
+
+      if (damage && !fwDetached) {
+        const fwDmg = 1 - damage.frontWing;
+        rig.frontWingGroup.rotation.z = fwDmg > 0.25 ? (fwDmg - 0.25) * 0.14 : 0;
+      } else {
+        rig.frontWingGroup.rotation.z = 0;
+      }
+      if (damage && !rwDetached) {
+        const rwDmg = 1 - damage.rearWing;
+        rig.rearWingGroup.rotation.z = rwDmg > 0.25 ? (rwDmg - 0.25) * -0.13 : 0;
+      } else {
+        rig.rearWingGroup.rotation.z = 0;
+      }
+
+      for (let i = 0; i < 4; i++) {
+        rig.wheelPivots[i].visible = !wDetached[i];
+        rig.wheelStubs[i].visible = wDetached[i];
+      }
     }
 
     return wDetached;
@@ -4115,6 +4117,19 @@ export class ProceduralCarMesh {
       spinner.rotation.x = -wTel.rotationAngle;
     }
 
+    // Live steering, wheel spin, and 60 Hz raycast suspension on articulated GLB wheels!
+    if (this.activeGlbRig) {
+      const rig = this.activeGlbRig;
+      const restHalf = CAR_SPEC_2026.suspension.restLength * 0.52;
+      for (let i = 0; i < 4; i++) {
+        const wTel = t.wheels[i];
+        const deltaY = THREE.MathUtils.clamp(restHalf - wTel.suspensionLength, -0.08, 0.08);
+        rig.wheelPivots[i].position.y = rig.wheelBaseY[i] + deltaY;
+        rig.wheelPivots[i].rotation.y = i < 2 ? wTel.steerAngleRad : 0;
+        rig.wheelSpinners[i].rotation.x = -wTel.rotationAngle;
+      }
+    }
+
     this.updateArticulatedLinks(wDetached);
     this.updateCockpitDisplay(t, lapTimeStr);
   }
@@ -4139,6 +4154,15 @@ export class ProceduralCarMesh {
       );
       this.wheelPivots[i].rotation.y = wSpec.isFront ? steerRad : 0;
       this.wheelSpinners[i].rotation.x = -wheelSpinRad;
+    }
+
+    if (this.activeGlbRig) {
+      const rig = this.activeGlbRig;
+      for (let i = 0; i < 4; i++) {
+        rig.wheelPivots[i].position.y = rig.wheelBaseY[i];
+        rig.wheelPivots[i].rotation.y = i < 2 ? steerRad : 0;
+        rig.wheelSpinners[i].rotation.x = -wheelSpinRad;
+      }
     }
 
     if (this.vehicleClass === 'safety_gt') {
