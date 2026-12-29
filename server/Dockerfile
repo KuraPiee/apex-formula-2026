@@ -3,14 +3,14 @@ FROM node:22-alpine
 
 WORKDIR /app
 
-# Bağımlılıkları kopyala ve yükle
+# Bağımlılıkları yükle (TypeScript ve @types paketleri dahil)
 COPY package.json ./
-RUN npm install --omit=dev && npm install --no-save typescript
+RUN npm install
 
-# Kaynak dosyalarını kopyala ve derle
+# Kaynak dosyalarını kopyala, derle ve dev bağımlılıklarını temizle
 COPY tsconfig.json ./
 COPY src ./src
-RUN npx tsc -p tsconfig.json --noEmit false --outDir dist --module ESNext --moduleResolution node --target ES2022
+RUN npm run build && npm prune --omit=dev
 
 # Çalışma zamanı ayarları
 ENV NODE_ENV=production
