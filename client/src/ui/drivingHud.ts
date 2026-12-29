@@ -345,7 +345,7 @@ export class DrivingHud {
             <rect id="dmg-w-3" class="damage-part" x="75" y="84" width="18" height="29" rx="3" fill="#22c55e" stroke="#4ade80" stroke-width="1.5" />
             <rect id="dmg-rw" class="damage-part" x="20" y="118" width="60" height="11" rx="2" fill="#22c55e" stroke="#4ade80" stroke-width="1.5" />
           </svg>
-          <div class="damage-repair-alert hidden" id="hud-damage-alert">[R] ONAR</div>
+          <div class="damage-repair-alert hidden" id="hud-damage-alert">PİTE GİR [P]</div>
         </div>
 
         <div class="tire-pit-panel">
@@ -548,7 +548,16 @@ export class DrivingHud {
 
     // Class-specific ERS / Battery & Mode Tags
     const vSpec = VEHICLE_SPECS[t.vehicleClass ?? 'af26'];
-    if (t.engineKind === 'v10_na' || t.engineKind === 'v12_na') {
+    if (t.engineKind === 'v8_biturbo') {
+      this.leftModeTagEl.className = 'mode-tag classic-na';
+      this.leftModeTagEl.innerHTML = `<span>V8 BİTURBO • GÜVENLİK ARACI</span>`;
+      this.rightModeTagEl.className =
+        t.aero.mode === 'straight' ? 'mode-tag aero-straight' : 'mode-tag';
+      this.rightModeTagEl.innerHTML = `<span>[F] ÇAKAR IŞIK</span>`;
+      this.ersBlockEl.classList.add('hidden');
+      this.naInfoEl.classList.remove('hidden');
+      this.naInfoEl.textContent = `4.0L V8 BİTURBO · ${Math.round(t.powertrain.maxRpm)} RPM`;
+    } else if (t.engineKind === 'v10_na' || t.engineKind === 'v12_na') {
       const lbl = t.engineKind === 'v10_na' ? 'V10 ATMOSFERİK' : 'V12 ATMOSFERİK';
       this.leftModeTagEl.className = 'mode-tag classic-na';
       this.leftModeTagEl.innerHTML = `<span>${lbl}</span>`;
@@ -670,7 +679,7 @@ export class DrivingHud {
 
     // Timing Tower, Start Lights & Floating Vector Mini-Map
     if (race) {
-      this.updateRaceTower(race, safetyCar);
+      this.updateRaceTower(race, safetyCar, t.damage);
     }
     this.drawTelemetryGraph(t);
     this.drawMiniMap(t, race?.playerTeamColor ?? '#e10600', aiCars ?? []);
@@ -746,13 +755,17 @@ export class DrivingHud {
     this.damageWrapEl.classList.toggle('has-damage', anyDamaged);
     this.damageAlertEl.classList.toggle('hidden', !anyDamaged);
     if (anyDetached) {
-      this.damageAlertEl.textContent = 'HASAR • [R] ONAR';
+      this.damageAlertEl.textContent = 'HASAR • PİTE GİR [P]';
     } else if (anyDamaged) {
-      this.damageAlertEl.textContent = '[R] ONAR';
+      this.damageAlertEl.textContent = 'PİTE GİR [P]';
     }
   }
 
-  private updateRaceTower(race: RaceSnapshot, safetyCar?: SafetyCarSnapshot | null): void {
+  private updateRaceTower(
+    race: RaceSnapshot,
+    safetyCar?: SafetyCarSnapshot | null,
+    damage?: DamageState,
+  ): void {
     // 5-red-light start gantry
     const showGantry = race.phase === 'countdown' || race.greenLightOn;
     this.gantryEl.classList.toggle('hidden', !showGantry);
@@ -771,8 +784,17 @@ export class DrivingHud {
       this.gantryLabelEl.style.color = race.greenLightOn ? '#4ade80' : '#f8fafc';
     }
 
-    // Broadcast alerts & FIA Stewards banner & Safety Car
+    // Broadcast alerts & FIA Stewards banner & Safety Car & DNF
     const alerts: string[] = [];
+    if (race.playerDnf) {
+      alerts.push(
+        `<div class="alert-banner dnf-banner"><span>YARIŞ DIŞI (DNF) — ${race.playerDnfReason || 'AĞIR HASAR'}</span></div>`,
+      );
+    } else if (damage && (damage.frontWingDetached || damage.frontWing < 0.4)) {
+      alerts.push(
+        `<div class="alert-banner steward-warning"><span>ÖN KANAT HASARLI — ÖNDEN KAYMA • PİTE GİR [P]</span></div>`,
+      );
+    }
     if (safetyCar?.bannerText) {
       alerts.push(`<div class="safety-car-banner"><span>${safetyCar.bannerText}</span></div>`);
     }
@@ -846,7 +868,7 @@ export class DrivingHud {
             <span class="ts-team-bar" style="background:${s.teamColor};"></span>
             <span>${s.code}</span>
           </span>
-          <span class="ts-gap">${s.gapText}</span>
+          <span class="ts-gap ${s.dnf ? 'ts-dnf' : ''}">${s.dnf ? 'DNF' : s.gapText}</span>
         </div>`,
         )
         .join('');
@@ -954,16 +976,16 @@ export class DrivingHud {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // AI rivals
+    // AI rivals (skip dim/cross styling if DNF)
     for (let i = 0; i < aiCars.length; i++) {
       const ai = aiCars[i];
       const [ax, ay] = toCanvas(ai.position.x, ai.position.z);
-      ctx.fillStyle = ai.teamColor;
+      ctx.fillStyle = ai.dnf ? '#6b7280' : ai.teamColor;
       ctx.beginPath();
       ctx.arc(ax, ay, 5.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#0b0c0e';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = ai.dnf ? '#e10600' : '#0b0c0e';
+      ctx.lineWidth = ai.dnf ? 2.0 : 1.6;
       ctx.stroke();
     }
 

@@ -255,14 +255,14 @@ export function computeDamageAeroModifiers(state: DamageState): DamageAeroModifi
   const rearMissing = 1 - state.rearWing;
 
   const frontDownforceScale = state.frontWingDetached
-    ? 0.28
-    : 0.55 + 0.45 * state.frontWing;
+    ? 0.1
+    : 0.25 + 0.75 * state.frontWing;
   const rearDownforceScale = state.rearWingDetached
-    ? 0.25
-    : 0.52 + 0.48 * state.rearWing;
+    ? 0.12
+    : 0.28 + 0.72 * state.rearWing;
 
   let dragScale = 1.0;
-  dragScale += frontMissing * 0.12 + (state.frontWingDetached ? 0.18 : 0);
+  dragScale += frontMissing * 0.14 + (state.frontWingDetached ? 0.18 : 0);
   dragScale += rearMissing * 0.14 + (state.rearWingDetached ? 0.22 : 0);
 
   for (let i = 0; i < 4; i++) {
@@ -278,4 +278,24 @@ export function computeDamageAeroModifiers(state: DamageState): DamageAeroModifi
     rearDownforceScale,
     dragScale,
   };
+}
+
+export interface TerminalDamageResult {
+  terminal: boolean;
+  reasonTr: string;
+}
+
+/**
+ * Determines whether accumulated crash damage ends the car's race (DNF).
+ * Wing-only damage can be repaired in the pits; a detached wheel or critical
+ * chassis failure is terminal.
+ */
+export function isTerminalDamage(d: DamageState): TerminalDamageResult {
+  if (d.wheelDetached.some(Boolean)) {
+    return { terminal: true, reasonTr: 'TEKERLEK KOPTU — YARIŞ DIŞI' };
+  }
+  if (d.chassisHealth <= 0.16) {
+    return { terminal: true, reasonTr: 'AĞIR ŞASİ HASARI — YARIŞ DIŞI' };
+  }
+  return { terminal: false, reasonTr: '' };
 }

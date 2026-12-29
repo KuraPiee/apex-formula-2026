@@ -48,6 +48,7 @@ const CLASS_BASE_MS: Readonly<Record<string, number>> = {
   classic_v10: 82_200,
   classic_v12: 86_900,
   electric_fe: 95_400,
+  safety_gt: 102_500,
 };
 
 function normalizeHttpUrl(serverUrl: string): string {

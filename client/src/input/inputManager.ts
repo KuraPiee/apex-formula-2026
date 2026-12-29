@@ -139,6 +139,8 @@ export class InputManager {
   private requestedAeroMode: AeroMode = 'corner';
   private ersMode: ErsMode = 'balanced';
   private ersBoostOverride = false;
+  private extraHpStacks = 0;
+  private speedLimiterOverride = false;
   private brakeBias = CAR_SPEC_2026.brakes.defaultBias;
   private assists: AssistConfig = {
     absEnabled: true,
@@ -299,6 +301,15 @@ export class InputManager {
 
   public setWheelMode(enabled: boolean): void {
     this.wheelConfig.enabled = enabled;
+    this.callbacks.onStateChanged?.();
+  }
+
+  public getWheelConfig(): WheelConfig {
+    return { ...this.wheelConfig };
+  }
+
+  public setWheelConfig(partial: Partial<WheelConfig>): void {
+    this.wheelConfig = { ...this.wheelConfig, ...partial };
     this.callbacks.onStateChanged?.();
   }
 
@@ -562,6 +573,28 @@ export class InputManager {
       return;
     }
 
+    if ((ev.ctrlKey || ev.altKey) && (code === 'Digit1' || code === 'Numpad1')) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!ev.repeat && !editingText) {
+        if (ev.shiftKey) {
+          this.extraHpStacks = 0;
+        } else {
+          this.extraHpStacks = Math.min(25, this.extraHpStacks + 1);
+        }
+      }
+      return;
+    }
+
+    if ((ev.ctrlKey || ev.altKey) && !ev.shiftKey && (code === 'Digit2' || code === 'Numpad2')) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!ev.repeat && !editingText) {
+        this.speedLimiterOverride = !this.speedLimiterOverride;
+      }
+      return;
+    }
+
     // Pause toggle works regardless of driving input block (unless typing in a text input)
     if (this.matchesActionCode('pause', code) && !ev.repeat) {
       if (!editingText) {
@@ -670,6 +703,8 @@ export class InputManager {
         brakeBias: this.brakeBias,
         assists: { ...this.assists },
         ersBoostOverride: this.ersBoostOverride,
+        extraPowerKw: this.extraHpStacks * 74.57,
+        speedLimiterOverride: this.speedLimiterOverride,
       };
     }
 
@@ -774,6 +809,8 @@ export class InputManager {
       brakeBias: this.brakeBias,
       assists: { ...this.assists },
       ersBoostOverride: this.ersBoostOverride,
+      extraPowerKw: this.extraHpStacks * 74.57,
+      speedLimiterOverride: this.speedLimiterOverride,
     };
   }
 }

@@ -24,9 +24,9 @@ describe('Selectable Vehicle Classes', () => {
     await RAPIER.init();
   });
 
-  it('exports metadata and specs for all 4 classes', () => {
+  it('exports metadata and specs for all 5 classes', () => {
     const ids = VEHICLE_CLASSES.map((c) => c.id);
-    expect(ids).toEqual(['af26', 'classic_v10', 'classic_v12', 'electric_fe']);
+    expect(ids).toEqual(['af26', 'classic_v10', 'classic_v12', 'electric_fe', 'safety_gt']);
 
     expect(VEHICLE_SPECS.classic_v10.massKg).toBe(605);
     expect(VEHICLE_SPECS.classic_v10.powertrain.maxRpm).toBe(19000);
@@ -49,6 +49,15 @@ describe('Selectable Vehicle Classes', () => {
     expect(VEHICLE_SPECS.electric_fe.awdFrontTorqueRatio).toBeCloseTo(0.35, 5);
     expect(VEHICLE_SPECS.electric_fe.hasHalo).toBe(true);
     expect(VEHICLE_SPECS.electric_fe.hasActiveAero).toBe(false);
+
+    expect(VEHICLE_SPECS.safety_gt.engineKind).toBe('v8_biturbo');
+    expect(VEHICLE_SPECS.safety_gt.massKg).toBe(1520);
+    expect(VEHICLE_SPECS.safety_gt.powertrain.icePeakPowerKw).toBe(545);
+    expect(VEHICLE_SPECS.safety_gt.powertrain.maxRpm).toBe(8000);
+    expect(VEHICLE_SPECS.safety_gt.forwardGearCount).toBe(7);
+    expect(VEHICLE_SPECS.safety_gt.hasActiveAero).toBe(false);
+    expect(VEHICLE_SPECS.safety_gt.hasErs).toBe(false);
+    expect(VEHICLE_SPECS.safety_gt.hasHalo).toBe(false);
   });
 
   it('keeps active aero locked in corner mode for non-active-aero classes', () => {
@@ -174,5 +183,27 @@ describe('Selectable Vehicle Classes', () => {
       expect(end.powertrain.rpm).toBeGreaterThan(12000);
       world.free();
     }
+  });
+
+  it('runs safety_gt (APEX GT Güvenlik Aracı) cleanly up to high speed with 7-speed V8 Biturbo', () => {
+    const spec = VEHICLE_SPECS.safety_gt;
+    const world = createFlatWorld();
+    const car = new VehicleController(world, { position: { x: 0, y: 0.72, z: 0 }, spec });
+    const input = createDefaultCarInput();
+    input.throttle = 1;
+
+    for (let i = 0; i < 600; i++) {
+      const t = car.step(FIXED_PHYSICS_DT, input);
+      world.step();
+      expect(t.vehicleClass).toBe('safety_gt');
+      expect(t.engineKind).toBe('v8_biturbo');
+      expect(t.powertrain.mgukPowerKw).toBe(0);
+    }
+
+    const end = car.getTelemetry();
+    expect(Number.isFinite(end.speedKmh)).toBe(true);
+    expect(end.speedKmh).toBeGreaterThan(190);
+    expect(end.powertrain.rpm).toBeLessThanOrEqual(8250);
+    world.free();
   });
 });

@@ -14,6 +14,8 @@ export interface PowertrainStepInput {
   overtakeRequested: boolean;
   pitLimiter?: boolean;
   ersBoostOverride?: boolean;
+  extraPowerKw?: number;
+  speedLimiterOverride?: boolean;
   dt: number;
 }
 
@@ -47,13 +49,13 @@ export function createInitialPowertrainState(spec: CarSpec2026['powertrain']): P
 /**
  * Normalized ICE torque curve shape peaking around 9,200 - 11,400 RPM.
  */
-function icePowerCurveFactor(rpm: number, maxRpm: number): number {
-  const n = clamp(rpm / maxRpm, 0.25, 1.05);
+function icePowerCurveFactor(rpm: number, maxRpm: number, speedLimiterOverride = false): number {
+  const n = clamp(rpm / maxRpm, 0.25, speedLimiterOverride ? 1.55 : 1.05);
   if (n <= 0.85) {
     // Ramps smoothly toward peak power band
     return clamp(0.32 + 0.82 * Math.sin(((n - 0.2) / 0.72) * (Math.PI * 0.5)), 0.3, 1.0);
   }
-  if (n <= 0.98) {
+  if (speedLimiterOverride || n <= 0.98) {
     return 1.0;
   }
   // Soft rev limiter taper
@@ -69,7 +71,9 @@ export function computeMgukAvailablePowerKw(
   speedKmh: number,
   overtakeEngaged: boolean,
   spec: CarSpec2026['powertrain'],
+  speedLimiterOverride = false,
 ): number {
+  if (speedLimiterOverride) return spec.mgukMaxPowerKw;
   const start = overtakeEngaged ? spec.overtakeTaperStartKmh : spec.standardTaperStartKmh;
   const end = overtakeEngaged ? spec.overtakeTaperEndKmh : spec.standardTaperEndKmh;
   if (speedKmh <= start) return spec.mgukMaxPowerKw;
@@ -169,8 +173,11 @@ export function stepPowertrain(
     const freeRevTarget = spec.idleRpm + input.throttle * (spec.maxRpm - spec.idleRpm - 350);
     rpm = prev.rpm + (freeRevTarget - prev.rpm) * clamp(input.dt * 12, 0, 1);
   }
-  rpm = clamp(rpm, spec.idleRpm, spec.maxRpm + 250);
-  const limiterActive = rpm >= spec.maxRpm - 40;
+  const noSpeedLimit = Boolean(input.speedLimiterOverride);
+  const extraKw = Math.max(0, input.extraPowerKw ?? 0);
+  const maxAllowedRpm = noSpeedLimit ? spec.maxRpm * 1.55 : spec.maxRpm + 250;
+  rpm = clamp(rpm, spec.idleRpm, maxAllowedRpm);
+  const limiterActive = !noSpeedLimit && rpm >= spec.maxRpm - 40;
 
   // Determine Overtake / Attack mode engagement
   const boostActive = hasErs && Boolean(input.ersBoostOverride);
@@ -226,14 +233,14 @@ export function stepPowertrain(
           const taperStart = overtakeEngaged ? spec.overtakeTaperStartKmh : spec.standardTaperStartKmh;
           const taperEnd = overtakeEngaged ? spec.overtakeTaperEndKmh : spec.standardTaperEndKmh;
           let taperFactor = 1.0;
-          if (speedKmh > taperStart && taperEnd > taperStart) {
+          if (!noSpeedLimit && speedKmh > taperStart && taperEnd > taperStart) {
             taperFactor = clamp(1 - (speedKmh - taperStart) / (taperEnd - taperStart), 0, 1);
           }
 
-          const maxPowerKw = basePeakKw * modeScale * taperFactor * (boostActive ? 1.5 : 1.0);
+          const maxPowerKw = basePeakKw * modeScale * taperFactor * (boostActive ? 1.5 : 1.0) + extraKw;
           const peakTorque = (overtakeEngaged
             ? (spec.electricAttackTorqueNm ?? 475)
-            : (spec.electricPeakTorqueNm ?? 420)) * (boostActive ? 1.5 : 1.0);
+            : (spec.electricPeakTorqueNm ?? 420)) * (boostActive ? 1.5 : 1.0) + extraKw * 1.25;
           const torqueFromPowerNm = (maxPowerKw * 1000 * input.throttle) / engineOmega;
           const motorTorqueNm = Math.min(peakTorque * modeScale * input.throttle * taperFactor, torqueFromPowerNm);
           const requestedKw = (motorTorqueNm * engineOmega) / 1000;
@@ -241,10 +248,10 @@ export function stepPowertrain(
             mgukPowerKw = requestedKw;
             ersBatteryMj = spec.ersCapacityMj;
           } else {
-            const neededMj = (requestedKw * input.dt) / 1000;
+            const neededMj = (Math.max(0, requestedKw - extraKw * input.throttle) * input.dt) / 1000;
             const actualMj = Math.min(neededMj, ersBatteryMj);
             ersBatteryMj -= actualMj;
-            mgukPowerKw = (actualMj * 1000) / Math.max(input.dt, 1e-6);
+            mgukPowerKw = (actualMj * 1000) / Math.max(input.dt, 1e-6) + extraKw * input.throttle;
 
             if (overtakeEngaged) {
               overtakeEnergyUsedMj = Math.min(spec.overtakeExtraEnergyMj, overtakeEnergyUsedMj + actualMj * 0.18);
@@ -255,8 +262,8 @@ export function stepPowertrain(
           wheelDriveTorqueNm = effectiveTorqueNm * ratio * spec.drivetrainEfficiency;
         }
       } else {
-        const iceFactor = icePowerCurveFactor(rpm, spec.maxRpm);
-        icePowerKw = spec.icePeakPowerKw * iceFactor * input.throttle;
+        const iceFactor = icePowerCurveFactor(rpm, spec.maxRpm, noSpeedLimit);
+        icePowerKw = (spec.icePeakPowerKw * iceFactor + extraKw) * input.throttle;
 
         // MGU-K deploy (forward gears only, hybrid classes)
         // Balanced mode deploys sustainably (~22%, only above 120 km/h and throttle > 0.75)
@@ -268,7 +275,7 @@ export function stepPowertrain(
 
         if (hasErs && allowHybridDeploy && gear >= 1 && input.brake < 0.1 && (boostActive || ersBatteryMj > 0.005)) {
           const modeScale = overtakeEngaged ? 1.0 : getErsDeployScale(input.ersMode);
-          const speedLimitedKw = computeMgukAvailablePowerKw(speedKmh, overtakeEngaged, spec);
+          const speedLimitedKw = computeMgukAvailablePowerKw(speedKmh, overtakeEngaged, spec, noSpeedLimit);
           const requestedDeployKw = speedLimitedKw * modeScale * input.throttle * (boostActive ? 1.5 : 1.0);
           if (boostActive) {
             mgukPowerKw = requestedDeployKw;
@@ -298,9 +305,9 @@ export function stepPowertrain(
     }
   }
 
-  // 80 km/h (22.22 m/s) Pit Lane Speed Limiter
+  // 80 km/h (22.22 m/s) Pit Lane Speed Limiter (bypassed under speedLimiterOverride)
   const PIT_LIMIT_MS = 22.22;
-  if (input.pitLimiter && input.vehicleSpeedMs > PIT_LIMIT_MS) {
+  if (!noSpeedLimit && input.pitLimiter && input.vehicleSpeedMs > PIT_LIMIT_MS) {
     const overspeed = input.vehicleSpeedMs - PIT_LIMIT_MS;
     wheelDriveTorqueNm = -Math.min(1800, overspeed * 420);
   }

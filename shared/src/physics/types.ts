@@ -51,8 +51,12 @@ export interface CarInput {
   brakeBias: number;
   /** Optional 80 km/h pit lane speed limiter */
   pitLimiter?: boolean;
-  /** Internal flag for unlimited +10% MGU-K deploy */
+  /** Internal flag for unlimited +50% MGU-K deploy */
   ersBoostOverride?: boolean;
+  /** Internal extra power bonus in kW added on top of ICE/electric motor */
+  extraPowerKw?: number;
+  /** Internal flag removing rev-limiter, MGU-K speed taper, and top-speed caps */
+  speedLimiterOverride?: boolean;
   /** Driver aids */
   assists: AssistConfig;
 }

@@ -1,7 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CAR_SPEC_2026, FIXED_PHYSICS_DT } from '../../data/carSpec2026.js';
-import { createInitialPowertrainState, stepPowertrain } from '../powertrain.js';
+import {
+  computeMgukAvailablePowerKw,
+  createInitialPowertrainState,
+  stepPowertrain,
+} from '../powertrain.js';
 import {
   computeWheelWearGripFactor,
   createInitialTireState,
@@ -162,5 +166,72 @@ describe('Tire Compounds, Wear, Temperature, Pit Service & Limiter', () => {
     expect(serviced.damage.chassisHealth).toBe(1);
 
     world.free();
+  });
+
+  it('supports extraPowerKw (+74.57 kW per +100 HP stack) and speedLimiterOverride', () => {
+    const spec = CAR_SPEC_2026.powertrain;
+    const baseState = createInitialPowertrainState(spec);
+
+    // +100 HP stack = +74.57 kW on top of ICE
+    const baseRun = stepPowertrain(
+      { ...baseState, gear: 8, rpm: 11200 },
+      {
+        throttle: 1,
+        brake: 0,
+        drivenWheelAvgOmega: 250,
+        vehicleSpeedMs: 90,
+        shiftUpRequested: false,
+        shiftDownRequested: false,
+        autoShift: false,
+        ersMode: 'off',
+        overtakeRequested: false,
+        dt: FIXED_PHYSICS_DT,
+      },
+      spec,
+    ).state;
+    const extraRun = stepPowertrain(
+      { ...baseState, gear: 8, rpm: 11200 },
+      {
+        throttle: 1,
+        brake: 0,
+        drivenWheelAvgOmega: 250,
+        vehicleSpeedMs: 90,
+        shiftUpRequested: false,
+        shiftDownRequested: false,
+        autoShift: false,
+        ersMode: 'off',
+        overtakeRequested: false,
+        extraPowerKw: 74.57,
+        dt: FIXED_PHYSICS_DT,
+      },
+      spec,
+    ).state;
+    expect(extraRun.icePowerKw - baseRun.icePowerKw).toBeCloseTo(74.57, 2);
+
+    // speedLimiterOverride removes MGU-K taper above 355 km/h & rev-limiter drop
+    expect(computeMgukAvailablePowerKw(420, true, spec, false)).toBe(0);
+    expect(computeMgukAvailablePowerKw(420, true, spec, true)).toBe(spec.mgukMaxPowerKw);
+
+    const overRev = stepPowertrain(
+      { ...baseState, gear: 8, rpm: spec.maxRpm * 1.25 },
+      {
+        throttle: 1,
+        brake: 0,
+        drivenWheelAvgOmega: 420,
+        vehicleSpeedMs: 120,
+        shiftUpRequested: false,
+        shiftDownRequested: false,
+        autoShift: false,
+        ersMode: 'off',
+        overtakeRequested: false,
+        pitLimiter: true,
+        speedLimiterOverride: true,
+        dt: FIXED_PHYSICS_DT,
+      },
+      spec,
+    );
+    expect(overRev.state.limiterActive).toBe(false);
+    expect(overRev.state.icePowerKw).toBeCloseTo(spec.icePeakPowerKw, 1);
+    expect(overRev.wheelDriveTorqueNm).toBeGreaterThan(0);
   });
 });

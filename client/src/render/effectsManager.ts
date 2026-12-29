@@ -83,6 +83,8 @@ export class EffectsManager {
   private readonly smokeParticles: Particle[] = [];
   private readonly sparkParticles: Particle[] = [];
   private readonly dummy = new THREE.Object3D();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpVec = new THREE.Vector3();
   private readonly maxSmoke = 54;
   private readonly maxSparks = 80;
   private readonly rainCount = 1100;
@@ -438,6 +440,38 @@ export class EffectsManager {
           p.maxLife = p.life;
           p.scale = 1.25;
         }
+      }
+    }
+
+    // 2c. Authentic front-nose scraping sparks when front wing is heavily damaged and hanging
+    if (
+      telemetry.damage &&
+      telemetry.damage.frontWing < 0.45 &&
+      !telemetry.damage.frontWingDetached &&
+      telemetry.speedKmh > 60
+    ) {
+      this.tmpQuat.set(
+        telemetry.rotation.x,
+        telemetry.rotation.y,
+        telemetry.rotation.z,
+        telemetry.rotation.w,
+      );
+      this.tmpVec.set(0, -0.36, -2.45).applyQuaternion(this.tmpQuat);
+      const nx = telemetry.position.x + this.tmpVec.x;
+      const ny = Math.max(this.lastKnownGroundY + 0.05, telemetry.position.y + this.tmpVec.y);
+      const nz = telemetry.position.z + this.tmpVec.z;
+      for (let k = 0; k < 2; k++) {
+        const p = this.sparkParticles[this.sparkCursor % this.maxSparks];
+        this.sparkCursor++;
+        p.x = nx + (Math.random() - 0.5) * 0.55;
+        p.y = ny;
+        p.z = nz + (Math.random() - 0.5) * 0.25;
+        p.vx = -telemetry.velocity.x * (0.22 + Math.random() * 0.2) + (Math.random() - 0.5) * 4.2;
+        p.vy = 1.2 + Math.random() * 2.8;
+        p.vz = -telemetry.velocity.z * (0.22 + Math.random() * 0.2) + (Math.random() - 0.5) * 4.2;
+        p.life = 0.22 + Math.random() * 0.18;
+        p.maxLife = p.life;
+        p.scale = 1.15;
       }
     }
 

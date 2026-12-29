@@ -9,6 +9,7 @@ import {
   type VehicleClassId,
   VehicleController,
   buildCircuitFromGeoJson,
+  isTerminalDamage,
   projectOntoCircuit,
 } from '@apex/shared';
 import { RaceRadio } from './audio/raceRadio.js';
@@ -31,6 +32,11 @@ import { SceneManager, type WeatherPreset } from './render/sceneManager.js';
 import { TrackRenderer } from './render/trackRenderer.js';
 import { DrivingHud } from './ui/drivingHud.js';
 import { MainMenu, type RaceLaunchConfig } from './ui/mainMenu.js';
+import {
+  USER_PREFS_STORAGE_KEY,
+  loadUserPrefs,
+  saveUserPrefs,
+} from './ui/userPrefs.js';
 
 const SHOWROOM_POS = { x: 0, y: 0.65, z: 0 };
 
@@ -47,6 +53,15 @@ async function bootstrap(): Promise<void> {
   const replayBarRoot = document.getElementById('replay-bar-root')!;
   const touchRoot = document.getElementById('touch-controls-root')!;
 
+  // 0. Load persisted user preferences (never overwrites saved nickname)
+  const prefs = loadUserPrefs();
+  let hasSavedPrefs = false;
+  try {
+    hasSavedPrefs = Boolean(localStorage.getItem(USER_PREFS_STORAGE_KEY));
+  } catch {
+    hasSavedPrefs = false;
+  }
+
   // 1. Initialize Rapier3D WASM physics engine
   await RAPIER.init();
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -55,20 +70,32 @@ async function bootstrap(): Promise<void> {
   // 2. Three.js scene, PBR textures, effects, audio
   const sceneManager = new SceneManager(canvasRoot);
   sceneManager.renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+  sceneManager.setQuality(prefs.graphicsQuality);
   const pbrTextures = createPbrTextureSet();
   const effectsManager = new EffectsManager(sceneManager.scene);
   const soundEngine = new SoundEngine();
+  soundEngine.setVolume(prefs.masterVolume);
+  soundEngine.setMuted(prefs.muted);
 
   // 3. Player vehicle physics & ultra-detailed 2026 car mesh
-  let activeTeam = FICTIONAL_TEAMS[0];
-  let activeVehicleClass: VehicleClassId = 'af26';
-  let activeTireCompound: TireCompound = 'soft';
+  let activeTeam = FICTIONAL_TEAMS.find((t) => t.id === prefs.teamId) ?? FICTIONAL_TEAMS[0];
+  let activeVehicleClass: VehicleClassId =
+    prefs.vehicleClass in VEHICLE_SPECS ? prefs.vehicleClass : 'af26';
+  let activeTireCompound: TireCompound = prefs.tireCompound;
+  let preferredCameraMode: CameraMode =
+    prefs.cameraMode === 'chase' ||
+    prefs.cameraMode === 'tcam' ||
+    prefs.cameraMode === 'tcam_close' ||
+    prefs.cameraMode === 'cockpit'
+      ? prefs.cameraMode
+      : 'chase';
   let vehicle = new VehicleController(world, {
     position: SHOWROOM_POS,
     yawRad: 0,
     spec: VEHICLE_SPECS[activeVehicleClass],
   });
   const carMesh = new ProceduralCarMesh(activeTeam, pbrTextures, activeVehicleClass);
+  carMesh.setTireCompound(activeTireCompound);
   sceneManager.scene.add(carMesh.root);
 
   // Best-Lap Ghost Car (visible in Antrenman / Sıralama once a lap is set)
@@ -111,6 +138,8 @@ async function bootstrap(): Promise<void> {
   const raceRadio = new RaceRadio((textTr) => {
     hud.showRadioCaption(textTr);
   });
+  raceRadio.setEnabled(prefs.radioEnabled);
+  raceRadio.setVolume(prefs.masterVolume);
 
   // Post-Race Replay state
   let inReplay = false;
@@ -314,11 +343,15 @@ async function bootstrap(): Promise<void> {
       prevLitRedLights = 0;
       prevGreenLightOn = false;
     } else {
-      // Quick repair + respawn on current track position
+      // Non-repairing R recovery: place stuck/off-track car back on nearest centerline WITHOUT repairing damage/tires/fuel
+      if (raceManager.isPlayerDnf()) {
+        raceManager.pushNotice('Araç DNF — Yeniden Başlat\'ı kullan', true);
+        return;
+      }
       const proj = projectOntoCircuit(activeCircuit, vehicle.getTelemetry().position, lastTrackHintIdx);
       const s = proj.sample;
       const yaw = Math.atan2(-s.tangent.x, -s.tangent.z);
-      vehicle.reset({ x: s.pos.x, y: s.pos.y + 0.72, z: s.pos.z }, yaw);
+      vehicle.repositionOnTrack({ x: s.pos.x, y: s.pos.y + 0.72, z: s.pos.z }, yaw);
     }
 
     effectsManager.reset();
@@ -507,7 +540,7 @@ async function bootstrap(): Promise<void> {
     inputManager.resetInputs();
     inputManager.setInputBlocked(false);
     touchControls.setVisible(true);
-    cameraController.setMode('chase');
+    cameraController.setMode(preferredCameraMode);
     appMode = 'playing';
   };
 
@@ -538,10 +571,19 @@ async function bootstrap(): Promise<void> {
     pitManager.cycleNextCompound();
   };
 
+  const cycleAndPersistCamera = (): void => {
+    cameraController.cycleMode();
+    const mode = cameraController.getMode();
+    if (mode !== 'showroom' && mode !== 'tv') {
+      preferredCameraMode = mode;
+      saveUserPrefs({ cameraMode: mode });
+    }
+  };
+
   const inputManager = new InputManager({
     onCycleCamera: () => {
       if (appMode === 'playing' && !paused) {
-        cameraController.cycleMode();
+        cycleAndPersistCamera();
       }
     },
     onResetCar: () => {
@@ -552,13 +594,36 @@ async function bootstrap(): Promise<void> {
     onPitRequest: triggerPitRequest,
     onCycleNextTire: triggerCycleNextTire,
     onTogglePause: togglePause,
+    onStateChanged: () => {
+      const a = inputManager.getAssists();
+      saveUserPrefs({
+        absEnabled: a.absEnabled,
+        tcEnabled: a.tcEnabled,
+        autoShift: a.autoShift,
+      });
+    },
+  });
+  inputManager.setAssists({
+    absEnabled: prefs.absEnabled,
+    tcEnabled: prefs.tcEnabled,
+    autoShift: prefs.autoShift,
+  });
+  inputManager.setWheelMode(prefs.wheelMode);
+  inputManager.setWheelConfig({
+    steeringRange: prefs.wheelRange,
+    deadzone: prefs.wheelDeadzone,
+    invertThrottle: prefs.invertThrottle,
+    invertBrake: prefs.invertBrake,
   });
 
   const touchControls = new TouchControls(touchRoot, inputManager, {
     onToggleAero: () => inputManager.toggleAeroMode(),
     onPitRequest: triggerPitRequest,
-    onCycleCamera: () => cameraController.cycleMode(),
+    onCycleCamera: cycleAndPersistCamera,
   });
+  if (hasSavedPrefs || prefs.touchEnabled) {
+    touchControls.setEnabled(prefs.touchEnabled);
+  }
   touchControls.setVisible(false);
 
   window.addEventListener('keydown', (ev) => {
@@ -574,9 +639,13 @@ async function bootstrap(): Promise<void> {
       onSelectTeam: (team) => {
         activeTeam = team;
         carMesh.setTeam(team);
+        saveUserPrefs({ teamId: team.id });
       },
-      onSelectQuality: (quality) => sceneManager.setQuality(quality),
-      onCycleCamera: () => cameraController.cycleMode(),
+      onSelectQuality: (quality) => {
+        sceneManager.setQuality(quality);
+        saveUserPrefs({ graphicsQuality: quality });
+      },
+      onCycleCamera: cycleAndPersistCamera,
       onResetCar: () => resetRaceOrCar(false),
       onTogglePause: togglePause,
       onPitRequest: triggerPitRequest,
@@ -584,18 +653,26 @@ async function bootstrap(): Promise<void> {
       onToggleMute: () => {
         const nextMuted = !soundEngine.isMuted();
         soundEngine.setMuted(nextMuted);
+        saveUserPrefs({ muted: nextMuted });
         return nextMuted;
       },
       onChangeVolume: (vol) => {
         soundEngine.unlock();
         soundEngine.setVolume(vol);
-        if (vol > 0.01 && soundEngine.isMuted()) soundEngine.setMuted(false);
+        raceRadio.setVolume(vol);
+        if (vol > 0.01 && soundEngine.isMuted()) {
+          soundEngine.setMuted(false);
+          saveUserPrefs({ masterVolume: vol, muted: false });
+        } else {
+          saveUserPrefs({ masterVolume: vol });
+        }
       },
     },
     activeTeam,
     sceneManager.getQuality(),
     soundEngine.getVolume(),
   );
+  hud.syncVolume(soundEngine.getVolume(), soundEngine.isMuted());
 
   const mainMenu = new MainMenu(
     menuRoot,
@@ -644,6 +721,7 @@ async function bootstrap(): Promise<void> {
     soundEngine.getVolume(),
     touchControls.isEnabled(),
   );
+  vehicle.setSetup(mainMenu.getSetupForCircuit(prefs.circuitId));
 
   // Launch simultaneously when host starts online race
   mpClient.onRaceStart((startCfg) => {
@@ -784,6 +862,9 @@ async function bootstrap(): Promise<void> {
           input.throttle = 0;
           input.brake = 1;
           vehicle.holdStationary();
+        } else if (raceManager.isPlayerDnf()) {
+          input.throttle = 0;
+          input.brake = 0.35;
         } else if (pitManager.isServicing()) {
           input.throttle = 0;
           input.brake = 1;
@@ -815,16 +896,40 @@ async function bootstrap(): Promise<void> {
       (msg) => raceRadio.say('safety_car', msg, 12),
     );
     if (!paused) {
+      const playerActingAsSc =
+        activeVehicleClass === 'safety_gt' && telemetry.aero.requestedMode === 'straight';
+      const scFollow =
+        scSnap.phase === 'active'
+          ? { active: true, s: scSnap.s, speedMs: scSnap.speedLimitMs }
+          : playerActingAsSc && prevSnap
+            ? { active: true, s: prevSnap.playerS, speedMs: telemetry.speedMs }
+            : null;
       aiManager.update(
         frameDt,
         raceManager.isAiActive(),
         telemetry.position,
         prevSnap?.playerProgress ?? 0,
         scSnap.speedLimitMs,
+        telemetry.speedMs,
+        scFollow,
       );
     }
 
     if (aiCollisionCooldown > 0) aiCollisionCooldown -= frameDt;
+
+    // Player terminal crash (DNF) check (when damage is enabled)
+    if (!paused && (activeConfig?.damageEnabled ?? true) && !raceManager.isPlayerDnf()) {
+      const term = isTerminalDamage(telemetry.damage);
+      if (term.terminal && raceManager.triggerPlayerDnf(term.reasonTr)) {
+        raceRadio.say('dnf', 'Araç ağır hasar aldı, yarış dışı kaldık — DNF!', 30);
+        safetyCarManager.tryDeploy(
+          activeCircuit,
+          prevSnap?.currentLap ?? 1,
+          prevSnap?.playerS ?? 0,
+          (msg) => raceRadio.say('safety_car_deploy', msg, 18),
+        );
+      }
+    }
 
     const aiSnapshots = aiManager.getStandingsSnapshots();
     const pitPreSnap = pitManager.getSnapshot();
@@ -836,7 +941,7 @@ async function bootstrap(): Promise<void> {
       scSnap.phase === 'active',
     );
 
-    // Real Player <-> AI physical collision knockback, damage, sound, vignette & FIA Stewards
+    // Real Player <-> AI physical collision knockback, damage (both cars!), sound, vignette & FIA Stewards
     if (!paused && aiCollisionCooldown <= 0 && !pitManager.isServicing()) {
       for (let i = 0; i < aiSnapshots.length; i++) {
         const ai = aiSnapshots[i];
@@ -867,11 +972,73 @@ async function bootstrap(): Promise<void> {
             const ev = colDebris[d];
             effectsManager.spawnDebris(ev.part, ev.pos, ev.vel);
           }
+
+          // Apply matching impact damage & debris/DNF to the AI rival too!
+          if (activeConfig?.damageEnabled ?? true) {
+            const aiRes = aiManager.applyCollisionToAi(ai.id, impactG, {
+              x: -localHitVec.x,
+              y: 0,
+              z: -localHitVec.z,
+            });
+            if (aiRes) {
+              for (let d = 0; d < aiRes.debris.length; d++) {
+                const ev = aiRes.debris[d];
+                effectsManager.spawnDebris(ev.part, ev.pos, ev.vel);
+              }
+              if (aiRes.dnfTriggered) {
+                raceRadio.say('ai_dnf', 'Bir rakip kaza yaptı ve yarış dışı kaldı!', 16);
+                safetyCarManager.tryDeploy(
+                  activeCircuit,
+                  raceSnap.currentLap,
+                  aiRes.s,
+                  (msg) => raceRadio.say('safety_car_deploy', msg, 18),
+                );
+              }
+            }
+          }
+
           soundEngine.playCrashImpact(impactG);
           cameraController.triggerImpactShake(Math.min(1, impactG / 20));
           hud.triggerImpactFlash();
           raceManager.notifyCollision(impactG);
           break;
+        }
+      }
+    }
+
+    // Hard AI <-> AI collision damage & DNF
+    if (!paused && (activeConfig?.damageEnabled ?? true)) {
+      const aiList = aiManager.getCars();
+      for (let i = 0; i < aiList.length; i++) {
+        const a = aiList[i];
+        if (a.dnf) continue;
+        for (let j = i + 1; j < aiList.length; j++) {
+          const b = aiList[j];
+          if (b.dnf) continue;
+          const dx = a.position.x - b.position.x;
+          const dz = a.position.z - b.position.z;
+          const dist = Math.hypot(dx, dz);
+          const relSpd = Math.abs(a.speedMs - b.speedMs);
+          if (dist > 0.01 && dist < 2.25 && relSpd > 8) {
+            const impG = Math.min(28, 7.5 + relSpd * 0.75);
+            const resA = aiManager.applyCollisionToAi(a.id, impG, { x: dx / dist, y: 0, z: dz / dist });
+            const resB = aiManager.applyCollisionToAi(b.id, impG, { x: -dx / dist, y: 0, z: -dz / dist });
+            for (const res of [resA, resB]) {
+              if (!res) continue;
+              for (const ev of res.debris) {
+                effectsManager.spawnDebris(ev.part, ev.pos, ev.vel);
+              }
+              if (res.dnfTriggered) {
+                raceRadio.say('ai_dnf', 'Bir rakip kaza yaptı ve yarış dışı kaldı!', 16);
+                safetyCarManager.tryDeploy(
+                  activeCircuit,
+                  raceSnap.currentLap,
+                  res.s,
+                  (msg) => raceRadio.say('safety_car_deploy', msg, 18),
+                );
+              }
+            }
+          }
         }
       }
     }
@@ -903,7 +1070,7 @@ async function bootstrap(): Promise<void> {
         !damageRadioSaid
       ) {
         damageRadioSaid = true;
-        raceRadio.say('damage', 'Araçta ağır hasar var! Onarım için pite gel veya R tuşuna bas.', 15);
+        raceRadio.say('damage', 'Araçta ağır hasar var! Onarım için pite gel [P].', 15);
       }
       if (telemetry.tireState.avgWear < 0.35 && !lowTireRadioSaid) {
         lowTireRadioSaid = true;
@@ -1086,7 +1253,9 @@ async function bootstrap(): Promise<void> {
         lastChampAwarded = true;
         champManager.recordRoundResult(raceSnap.standings);
       }
-      raceRadio.say('finish', `Dama bayrağı! Yarışı ${raceSnap.playerPosition}. sırada tamamladın.`, 30);
+      if (!raceSnap.playerDnf) {
+        raceRadio.say('finish', `Dama bayrağı! Yarışı ${raceSnap.playerPosition}. sırada tamamladın.`, 30);
+      }
       mainMenu.showFinishSummary(
         activeCircuit.name,
         raceSnap.standings,

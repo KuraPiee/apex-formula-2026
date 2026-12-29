@@ -1,8 +1,13 @@
 import type { Vec3 } from '../math/vec3.js';
 import type { WheelId } from '../physics/types.js';
 
-export type VehicleClassId = 'af26' | 'classic_v10' | 'classic_v12' | 'electric_fe';
-export type EngineKind = 'v6_hybrid' | 'v10_na' | 'v12_na' | 'electric';
+export type VehicleClassId =
+  | 'af26'
+  | 'classic_v10'
+  | 'classic_v12'
+  | 'electric_fe'
+  | 'safety_gt';
+export type EngineKind = 'v6_hybrid' | 'v10_na' | 'v12_na' | 'electric' | 'v8_biturbo';
 
 export interface VehicleClassMeta {
   id: VehicleClassId;
@@ -547,11 +552,105 @@ export const CAR_SPEC_ELECTRIC_FE: CarSpec2026 = {
   },
 };
 
+/** APEX GT Güvenlik Aracı — 1520 kg, 545 kW (730 bg) 4.0L V8 Biturbo, 8000 RPM, 7-speed DCT */
+export const CAR_SPEC_SAFETY_GT: CarSpec2026 = {
+  id: 'safety_gt',
+  engineKind: 'v8_biturbo',
+  hasActiveAero: false,
+  hasErs: false,
+  hasHalo: false,
+  forwardGearCount: 7,
+  awdFrontTorqueRatio: 0,
+  massKg: 1520,
+  gravity: 9.81,
+  airDensity: 1.225,
+  chassisHalfExtents: { x: 0.92, y: 0.24, z: 2.28 },
+  wheelRadius: 0.35,
+  wheelWidth: 0.32,
+  wheelInertia: 1.45,
+  maxSteerAngleRad: 0.48,
+  suspension: {
+    restLength: 0.47,
+    maxTravel: 0.17,
+    frontSpringStiffness: 165000,
+    rearSpringStiffness: 158000,
+    frontBumpDamping: 12500,
+    frontReboundDamping: 16500,
+    rearBumpDamping: 11800,
+    rearReboundDamping: 15600,
+    frontAntiRollStiffness: 46000,
+    rearAntiRollStiffness: 40000,
+    maxNormalLoadN: 24000,
+  },
+  wheels: [
+    { id: 'FL', mount: { x: -0.94, y: 0.04, z: -1.46 }, isFront: true, isLeft: true, isDriven: false },
+    { id: 'FR', mount: { x: 0.94, y: 0.04, z: -1.46 }, isFront: true, isLeft: false, isDriven: false },
+    { id: 'RL', mount: { x: -0.94, y: 0.04, z: 1.4 }, isFront: false, isLeft: true, isDriven: true },
+    { id: 'RR', mount: { x: 0.94, y: 0.04, z: 1.4 }, isFront: false, isLeft: false, isDriven: true },
+  ],
+  tire: {
+    nominalLoadN: 6800,
+    loadSensitivity: 0.055,
+    minFrictionScale: 0.88,
+    maxFrictionScale: 1.22,
+    longitudinal: { B: 10.2, C: 1.32, D: 1.95, E: -0.3 },
+    lateral: { B: 8.8, C: 1.32, D: 2.05, E: -0.3 },
+    lowSpeedDampingMs: 2.0,
+  },
+  aero: {
+    cornerCdA: 0.78,
+    straightCdA: 0.78,
+    cornerClA: 1.15,
+    straightClA: 1.15,
+    cornerFrontBalance: 0.44,
+    straightFrontBalance: 0.44,
+    autoCloseBrakeThreshold: 0.15,
+    autoCloseSteerThreshold: 0.35,
+    minSpeedForStraightMs: 999,
+    flapTransitionRate: 0,
+    centerOfPressureY: 0.18,
+  },
+  powertrain: {
+    idleRpm: 1100,
+    maxRpm: 8000,
+    shiftUpRpm: 7650,
+    shiftDownRpm: 4200,
+    shiftDurationSec: 0.075,
+    // index 0 = Reverse, 1..7 = Forward (~319 km/h @ 7,850 RPM)
+    gearRatios: [-2.85, 3.2, 2.38, 1.84, 1.48, 1.24, 1.07, 0.94],
+    finalDriveRatio: 3.45,
+    drivetrainEfficiency: 0.93,
+    icePeakPowerKw: 545,
+    mgukMaxPowerKw: 0,
+    mgukMaxRegenKw: 0,
+    ersCapacityMj: 0,
+    overtakeExtraEnergyMj: 0,
+    standardTaperStartKmh: 0,
+    standardTaperEndKmh: 0,
+    overtakeTaperStartKmh: 0,
+    overtakeTaperEndKmh: 0,
+    engineBrakingNm: 210,
+  },
+  brakes: {
+    maxTotalTorqueNm: 18500,
+    minBias: 0.52,
+    maxBias: 0.66,
+    defaultBias: 0.59,
+  },
+  assists: {
+    absTargetSlip: 0.13,
+    absReleaseFactor: 0.32,
+    tcTargetSlip: 0.12,
+    tcCutStrength: 0.94,
+  },
+};
+
 export const VEHICLE_SPECS: Record<VehicleClassId, CarSpec2026> = {
   af26: CAR_SPEC_2026,
   classic_v10: CAR_SPEC_CLASSIC_V10,
   classic_v12: CAR_SPEC_CLASSIC_V12,
   electric_fe: CAR_SPEC_ELECTRIC_FE,
+  safety_gt: CAR_SPEC_SAFETY_GT,
 };
 
 export const VEHICLE_CLASSES: readonly VehicleClassMeta[] = [
@@ -606,5 +705,18 @@ export const VEHICLE_CLASSES: readonly VehicleClassMeta[] = [
     badgeTr: 'ANINDA TORK • AWD',
     descriptionTr: 'Sıfır emisyon, 600 kW rejenerasyon ve dört çeker kalkış.',
     accentHex: '#a855f7',
+  },
+  {
+    id: 'safety_gt',
+    nameTr: 'APEX GT Güvenlik Aracı',
+    eraTr: 'GT',
+    engineKind: 'v8_biturbo',
+    powerLabelTr: '545 kW (730 bg)',
+    maxRpmLabel: '8.000 RPM',
+    weightLabel: '1.520 kg',
+    gearsLabel: '7 İleri DCT',
+    badgeTr: 'V8 BİTURBO • GT',
+    descriptionTr: '4.0L V8 biturbo güç, GT coupe gövde ve çakarlı tavan barı.',
+    accentHex: '#e10600',
   },
 ];

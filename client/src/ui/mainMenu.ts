@@ -42,6 +42,11 @@ import {
 } from '../race/raceManager.js';
 import type { TireCompound } from '../render/proceduralCarMesh.js';
 import type { GraphicsQuality, WeatherPreset } from '../render/sceneManager.js';
+import {
+  USER_PREFS_STORAGE_KEY,
+  loadUserPrefs,
+  saveUserPrefs,
+} from './userPrefs.js';
 
 export interface RaceLaunchConfig {
   feature: GeoJsonCircuitFeature;
@@ -170,6 +175,7 @@ export class MainMenu {
   private selectedDifficulty: AiDifficulty = 'normal';
   private selectedQuality: GraphicsQuality;
   private masterVolume = 0.7;
+  private readonly hadSavedPrefs: boolean;
 
   // Nickname & Leaderboard state
   private nickname: string;
@@ -226,9 +232,30 @@ export class MainMenu {
     this.champManager = champManager;
     this.callbacks = callbacks;
     this.selectedTeam = initialTeam;
-    this.selectedQuality = initialQuality;
-    this.masterVolume = initialVolume;
-    this.touchEnabled = initialTouchEnabled;
+    const prefs = loadUserPrefs();
+    let hasPrefs = false;
+    try {
+      hasPrefs = Boolean(localStorage.getItem(USER_PREFS_STORAGE_KEY));
+    } catch {
+      hasPrefs = false;
+    }
+    this.hadSavedPrefs = hasPrefs;
+
+    this.selectedCircuitId = prefs.circuitId;
+    this.lbCircuitId = prefs.circuitId;
+    this.selectedVehicleClass =
+      VEHICLE_CLASSES.some((v) => v.id === prefs.vehicleClass) ? prefs.vehicleClass : 'af26';
+    this.lbVehicleClass = this.selectedVehicleClass;
+    this.selectedTireCompound = prefs.tireCompound;
+    this.selectedWeather = prefs.weather;
+    this.selectedSession = prefs.sessionMode;
+    this.selectedLapCount = prefs.raceLaps;
+    this.selectedDifficulty = prefs.aiDifficulty;
+    this.selectedQuality = hasPrefs ? prefs.graphicsQuality : initialQuality;
+    this.masterVolume = hasPrefs ? prefs.masterVolume : initialVolume;
+    this.radioEnabled = prefs.radioEnabled;
+    this.touchEnabled = hasPrefs ? prefs.touchEnabled : initialTouchEnabled;
+    this.mpServerUrl = prefs.customServerUrl ?? DEFAULT_SERVER_URL;
     this.nickname = getSavedNickname() ?? 'Pilot';
     this.mpPlayerName = this.nickname;
 
@@ -282,12 +309,18 @@ export class MainMenu {
     });
 
     this.circuits = entries;
+    const savedCircuit = entries.find((c) => c.id === this.selectedCircuitId);
     const defaultCircuit =
-      entries.find((c) => c.id === 'tr-2005') ?? entries.find((c) => c.id === 'it-1922') ?? entries[0];
+      savedCircuit ??
+      entries.find((c) => c.id === 'tr-2005') ??
+      entries.find((c) => c.id === 'it-1922') ??
+      entries[0];
     if (defaultCircuit) {
       this.selectedCircuitId = defaultCircuit.id;
       this.lbCircuitId = defaultCircuit.id;
-      this.selectedWeather = defaultCircuit.recommendedWeather;
+      if (!this.hadSavedPrefs || !savedCircuit) {
+        this.selectedWeather = defaultCircuit.recommendedWeather;
+      }
     }
 
     this.circuitCountEl.textContent = String(this.circuits.length);
@@ -417,18 +450,22 @@ export class MainMenu {
         (s) => `
       <tr class="${s.isPlayer ? 'player-row' : ''}">
         <td>P${s.position}</td>
-        <td><span style="display:inline-block;width:4px;height:12px;background:${s.teamColor};transform:skewX(-12deg);margin-right:8px;vertical-align:middle;"></span>${s.name}${s.penaltiesSec > 0 ? ` <span style="color:#ef4444;font-size:10px;font-weight:800;">+${s.penaltiesSec}s</span>` : ''}</td>
+        <td><span style="display:inline-block;width:4px;height:12px;background:${s.teamColor};transform:skewX(-12deg);margin-right:8px;vertical-align:middle;"></span>${s.name}${s.dnf ? ' <span style="color:#ef4444;font-size:10px;font-weight:900;">DNF</span>' : ''}${s.penaltiesSec > 0 ? ` <span style="color:#ef4444;font-size:10px;font-weight:800;">+${s.penaltiesSec}s</span>` : ''}</td>
         <td>${s.teamName}</td>
-        <td style="text-align:right;font-variant-numeric:tabular-nums;">${s.gapText}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums;${s.dnf ? 'color:#ef4444;font-weight:900;' : ''}">${s.dnf ? 'DNF' : s.gapText}</td>
       </tr>`,
       )
       .join('');
 
+    const titleText = playerStanding?.dnf ? 'YARIŞ DIŞI (DNF)' : 'YARIŞ SONUCU';
+    const subStatus = playerStanding?.dnf
+      ? `DNF${playerStanding.dnfReason ? ` (${playerStanding.dnfReason})` : ''}`
+      : `P${playerStanding?.position ?? 1}`;
     this.finishRoot.innerHTML = `
       <div class="finish-card">
         <div>
-          <div class="finish-title">YARIŞ SONUCU</div>
-          <div class="finish-sub">${circuitName} • P${playerStanding?.position ?? 1} • EN İYİ ${formatLapTime(bestLapSec)} • TOPLAM ${formatLapTime(totalTimeSec)}</div>
+          <div class="finish-title" ${playerStanding?.dnf ? 'style="color:#ef4444;"' : ''}>${titleText}</div>
+          <div class="finish-sub">${circuitName} • ${subStatus} • EN İYİ ${formatLapTime(bestLapSec)} • TOPLAM ${formatLapTime(totalTimeSec)}</div>
         </div>
         <table class="finish-table">
           <thead>
@@ -624,7 +661,7 @@ export class MainMenu {
             </div>
           </div>
           <div class="pause-hotkeys">
-            <b>W/S</b> Gaz-Fren · <b>A/D</b> Direksiyon · <b>C</b> Kamera · <b>R</b> Onar/Sıfırla · <b>F</b> Aero · <b>G</b> Geçiş/Atak · <b>T</b> TC · <b>Y</b> ABS · <b>M</b> Vites
+            <b>W/S</b> Gaz-Fren · <b>A/D</b> Direksiyon · <b>C</b> Kamera · <b>R</b> Piste Dön · <b>P</b> Pit/Onarım · <b>F</b> Aero · <b>G</b> Geçiş/Atak · <b>T</b> TC · <b>Y</b> ABS · <b>M</b> Vites
           </div>
         </div>
       </div>
@@ -640,19 +677,26 @@ export class MainMenu {
     volSlider.addEventListener('input', () => {
       this.masterVolume = parseFloat(volSlider.value);
       volPct.textContent = `%${Math.round(this.masterVolume * 100)}`;
+      saveUserPrefs({ masterVolume: this.masterVolume });
       this.callbacks.onChangeVolume(this.masterVolume);
     });
 
     this.pauseRoot.querySelector('#pause-abs-btn')!.addEventListener('click', () => {
       this.inputManager.toggleAbs();
+      const a = this.inputManager.getAssists();
+      saveUserPrefs({ absEnabled: a.absEnabled });
       this.syncPauseAssistButtons();
     });
     this.pauseRoot.querySelector('#pause-tc-btn')!.addEventListener('click', () => {
       this.inputManager.toggleTc();
+      const a = this.inputManager.getAssists();
+      saveUserPrefs({ tcEnabled: a.tcEnabled });
       this.syncPauseAssistButtons();
     });
     this.pauseRoot.querySelector('#pause-shift-btn')!.addEventListener('click', () => {
       this.inputManager.toggleAutoShift();
+      const a = this.inputManager.getAssists();
+      saveUserPrefs({ autoShift: a.autoShift });
       this.syncPauseAssistButtons();
     });
   }
@@ -779,24 +823,28 @@ export class MainMenu {
     this.footerEl.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedSession = b.dataset.mode as SessionMode;
+        saveUserPrefs({ sessionMode: this.selectedSession });
         this.renderView();
       });
     });
     this.footerEl.querySelectorAll<HTMLButtonElement>('[data-laps]').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedLapCount = parseInt(b.dataset.laps!, 10);
+        saveUserPrefs({ raceLaps: this.selectedLapCount });
         this.renderView();
       });
     });
     this.footerEl.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedDifficulty = b.dataset.diff as AiDifficulty;
+        saveUserPrefs({ aiDifficulty: this.selectedDifficulty });
         this.renderView();
       });
     });
     this.footerEl.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedWeather = b.dataset.weather as WeatherPreset;
+        saveUserPrefs({ weather: this.selectedWeather });
         this.renderView();
       });
     });
@@ -927,6 +975,8 @@ export class MainMenu {
         this.selectedCircuitId = btn.dataset.circuitId!;
         const sel = this.getSelectedCircuit();
         if (sel) this.selectedWeather = sel.recommendedWeather;
+        saveUserPrefs({ circuitId: this.selectedCircuitId, weather: this.selectedWeather });
+        this.callbacks.onChangeSetup(this.getSetupForCircuit(this.selectedCircuitId));
         this.renderTracksShowcase(sel);
       });
     });
@@ -1046,6 +1096,7 @@ export class MainMenu {
       btn.addEventListener('click', () => {
         const comp = btn.dataset.tire as TireCompound;
         this.selectedTireCompound = comp;
+        saveUserPrefs({ tireCompound: comp });
         this.callbacks.onSelectTireCompound(comp);
         this.renderGarageDock();
       });
@@ -1056,6 +1107,7 @@ export class MainMenu {
         const classId = btn.dataset.classId as VehicleClassId;
         if (this.selectedVehicleClass !== classId) {
           this.selectedVehicleClass = classId;
+          saveUserPrefs({ vehicleClass: classId });
           this.callbacks.onSelectVehicleClass(classId);
           this.renderGarageDock();
         }
@@ -1067,6 +1119,7 @@ export class MainMenu {
         const team = FICTIONAL_TEAMS.find((t) => t.id === btn.dataset.teamId);
         if (team) {
           this.selectedTeam = team;
+          saveUserPrefs({ teamId: team.id });
           this.callbacks.onSelectTeam(team);
           this.renderGarageDock();
         }
@@ -1152,6 +1205,7 @@ export class MainMenu {
         .replace(/^ws:\/\//i, 'http://')
         .replace(/\/+$/, '');
 
+    const defaultNick = getSavedNickname() ?? this.nickname;
     const render = (statusText = '', isOk = false): void => {
       modal.innerHTML = `
         <div class="nick-modal-card" style="width:min(460px,94vw);">
@@ -1168,7 +1222,7 @@ export class MainMenu {
           </div>
           <div>
             <div class="mp-field-label">Pilot Adı</div>
-            <input type="text" class="mp-input" id="fb-nick" maxlength="18" value="${this.nickname.replace(/"/g, '&quot;')}" />
+            <input type="text" class="mp-input" id="fb-nick" maxlength="18" value="${defaultNick.replace(/"/g, '&quot;')}" />
           </div>
           <div>
             <div class="mp-field-label" style="display:flex;justify-content:space-between;">
@@ -1547,8 +1601,25 @@ export class MainMenu {
       const urlEl = this.stageEl.querySelector<HTMLInputElement>('#mp-server-input')!;
       const codeEl = this.stageEl.querySelector<HTMLInputElement>('#mp-code-input')!;
 
-      nameEl.addEventListener('input', () => (this.mpPlayerName = nameEl.value));
-      urlEl.addEventListener('input', () => (this.mpServerUrl = urlEl.value));
+      nameEl.addEventListener('input', () => {
+        this.mpPlayerName = nameEl.value;
+        const trimmed = nameEl.value.trim();
+        if (trimmed.length >= 3) {
+          this.nickname = trimmed;
+          saveNickname(trimmed);
+          const lbl = this.menuRoot.querySelector('#pilot-nick-label');
+          if (lbl) lbl.textContent = trimmed;
+        }
+      });
+      urlEl.addEventListener('input', () => {
+        this.mpServerUrl = urlEl.value;
+        const trimmed = urlEl.value.trim();
+        if (!trimmed || trimmed === DEFAULT_SERVER_URL) {
+          saveUserPrefs({ customServerUrl: '' });
+        } else {
+          saveUserPrefs({ customServerUrl: trimmed });
+        }
+      });
       codeEl.addEventListener('input', () => {
         codeEl.value = codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
         this.mpJoinCode = codeEl.value;
@@ -1845,6 +1916,7 @@ export class MainMenu {
 
   private renderSettingsAndKeybinds(): void {
     const assists = this.inputManager.getAssists();
+    const wheelCfg = this.inputManager.getWheelConfig();
     const padName = this.inputManager.getConnectedGamepadName();
     const bindings = this.inputManager.getKeyBindings();
 
@@ -1893,8 +1965,29 @@ export class MainMenu {
             </div>
             <div class="ms-setting-row">
               <span>Direksiyon Seti Modu</span>
-              <input type="checkbox" id="ms-wheel-mode" ${this.inputManager.wheelConfig.enabled ? 'checked' : ''} />
+              <input type="checkbox" id="ms-wheel-mode" ${wheelCfg.enabled ? 'checked' : ''} />
             </div>
+            ${
+              wheelCfg.enabled
+                ? `
+            <div class="ms-setting-row">
+              <span>Direksiyon Menzili (<b id="ms-wheel-range-lbl">%${Math.round(wheelCfg.steeringRange * 100)}</b>)</span>
+              <input type="range" id="ms-wheel-range" min="0.3" max="1" step="0.05" value="${wheelCfg.steeringRange}" />
+            </div>
+            <div class="ms-setting-row">
+              <span>Ölü Bölge (<b id="ms-wheel-dz-lbl">%${Math.round(wheelCfg.deadzone * 100)}</b>)</span>
+              <input type="range" id="ms-wheel-dz" min="0" max="0.2" step="0.01" value="${wheelCfg.deadzone}" />
+            </div>
+            <div class="ms-setting-row">
+              <span>Gaz Eksenini Ters Çevir</span>
+              <input type="checkbox" id="ms-inv-throttle" ${wheelCfg.invertThrottle ? 'checked' : ''} />
+            </div>
+            <div class="ms-setting-row">
+              <span>Fren Eksenini Ters Çevir</span>
+              <input type="checkbox" id="ms-inv-brake" ${wheelCfg.invertBrake ? 'checked' : ''} />
+            </div>`
+                : ''
+            }
             <div class="ms-setting-row">
               <span>Yarış Mühendisi Telsizi</span>
               <input type="checkbox" id="ms-radio-toggle" ${this.radioEnabled ? 'checked' : ''} />
@@ -1923,6 +2016,7 @@ export class MainMenu {
     this.stageEl.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedQuality = btn.dataset.quality as GraphicsQuality;
+        saveUserPrefs({ graphicsQuality: this.selectedQuality });
         this.callbacks.onSelectQuality(this.selectedQuality);
         this.renderSettingsAndKeybinds();
       });
@@ -1933,27 +2027,65 @@ export class MainMenu {
     volSlider.addEventListener('input', () => {
       this.masterVolume = parseFloat(volSlider.value);
       volLabel.textContent = `%${Math.round(this.masterVolume * 100)}`;
+      saveUserPrefs({ masterVolume: this.masterVolume });
       this.callbacks.onChangeVolume(this.masterVolume);
     });
 
     this.stageEl.querySelector<HTMLInputElement>('#ms-abs')!.addEventListener('change', (e) => {
-      this.inputManager.setAssists({ absEnabled: (e.target as HTMLInputElement).checked });
+      const checked = (e.target as HTMLInputElement).checked;
+      this.inputManager.setAssists({ absEnabled: checked });
+      saveUserPrefs({ absEnabled: checked });
     });
     this.stageEl.querySelector<HTMLInputElement>('#ms-tc')!.addEventListener('change', (e) => {
-      this.inputManager.setAssists({ tcEnabled: (e.target as HTMLInputElement).checked });
+      const checked = (e.target as HTMLInputElement).checked;
+      this.inputManager.setAssists({ tcEnabled: checked });
+      saveUserPrefs({ tcEnabled: checked });
     });
     this.stageEl.querySelector<HTMLInputElement>('#ms-autoshift')!.addEventListener('change', (e) => {
-      this.inputManager.setAssists({ autoShift: (e.target as HTMLInputElement).checked });
+      const checked = (e.target as HTMLInputElement).checked;
+      this.inputManager.setAssists({ autoShift: checked });
+      saveUserPrefs({ autoShift: checked });
     });
     this.stageEl.querySelector<HTMLInputElement>('#ms-wheel-mode')!.addEventListener('change', (e) => {
-      this.inputManager.setWheelMode((e.target as HTMLInputElement).checked);
+      const checked = (e.target as HTMLInputElement).checked;
+      this.inputManager.setWheelMode(checked);
+      saveUserPrefs({ wheelMode: checked });
+      this.renderSettingsAndKeybinds();
+    });
+    const wrSlider = this.stageEl.querySelector<HTMLInputElement>('#ms-wheel-range');
+    wrSlider?.addEventListener('input', () => {
+      const v = parseFloat(wrSlider.value);
+      this.inputManager.setWheelConfig({ steeringRange: v });
+      saveUserPrefs({ wheelRange: v });
+      const lbl = this.stageEl.querySelector('#ms-wheel-range-lbl');
+      if (lbl) lbl.textContent = `%${Math.round(v * 100)}`;
+    });
+    const dzSlider = this.stageEl.querySelector<HTMLInputElement>('#ms-wheel-dz');
+    dzSlider?.addEventListener('input', () => {
+      const v = parseFloat(dzSlider.value);
+      this.inputManager.setWheelConfig({ deadzone: v });
+      saveUserPrefs({ wheelDeadzone: v });
+      const lbl = this.stageEl.querySelector('#ms-wheel-dz-lbl');
+      if (lbl) lbl.textContent = `%${Math.round(v * 100)}`;
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ms-inv-throttle')?.addEventListener('change', (e) => {
+      const checked = (e.target as HTMLInputElement).checked;
+      this.inputManager.setWheelConfig({ invertThrottle: checked });
+      saveUserPrefs({ invertThrottle: checked });
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ms-inv-brake')?.addEventListener('change', (e) => {
+      const checked = (e.target as HTMLInputElement).checked;
+      this.inputManager.setWheelConfig({ invertBrake: checked });
+      saveUserPrefs({ invertBrake: checked });
     });
     this.stageEl.querySelector<HTMLInputElement>('#ms-radio-toggle')!.addEventListener('change', (e) => {
       this.radioEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ radioEnabled: this.radioEnabled });
       this.callbacks.onToggleRadio(this.radioEnabled);
     });
     this.stageEl.querySelector<HTMLInputElement>('#ms-touch-toggle')!.addEventListener('change', (e) => {
       this.touchEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ touchEnabled: this.touchEnabled });
       this.callbacks.onToggleTouch(this.touchEnabled);
     });
 

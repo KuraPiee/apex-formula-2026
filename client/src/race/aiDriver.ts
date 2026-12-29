@@ -3,10 +3,15 @@ import {
   CAR_SPEC_2026,
   FICTIONAL_TEAMS,
   type BuiltCircuit,
+  type DamageState,
+  type DebrisEvent,
   type TeamSpec,
   type Vec3,
   type VehicleClassId,
+  applyImpactDamage,
+  createInitialDamageState,
   getOffsetPoint,
+  isTerminalDamage,
   sampleCircuitAtDistance,
 } from '@apex/shared';
 import type { PbrTextureSet } from '../render/pbrTextures.js';
@@ -88,6 +93,9 @@ export interface AiCarState {
   overtakeSide: -1 | 1;
   overtakeTimer: number;
   wheelRot: number;
+  damage: DamageState;
+  dnf: boolean;
+  dnfReason: string;
 }
 
 export interface AiStandingSnapshot {
@@ -106,6 +114,24 @@ export interface AiStandingSnapshot {
   isPlayer: boolean;
   finished: boolean;
   finishTimeSec: number | null;
+  dnf: boolean;
+  dnfReason: string;
+}
+
+export interface AiCollisionResult {
+  applied: boolean;
+  dnfTriggered: boolean;
+  reasonTr: string;
+  position: Vec3;
+  s: number;
+  driverName: string;
+  debris: DebrisEvent[];
+}
+
+export interface SafetyCarFollowState {
+  active: boolean;
+  s: number;
+  speedMs: number;
 }
 
 const MAX_LANE_CHANGE_SPEED = 2.6; // m/s smooth non-zig-zag steering cap
@@ -220,6 +246,9 @@ export class AiDriverManager {
         overtakeSide: i % 2 === 0 ? -1 : 1,
         overtakeTimer: 0,
         wheelRot: 0,
+        damage: createInitialDamageState(),
+        dnf: false,
+        dnfReason: '',
       };
 
       this.applyMeshPose(state);
@@ -258,9 +287,73 @@ export class AiDriverManager {
       car.finished = false;
       car.finishTimeSec = null;
       car.overtakeTimer = 0;
+      car.damage = createInitialDamageState();
+      car.dnf = false;
+      car.dnfReason = '';
+      car.mesh.applyDamageVisuals(car.damage);
 
       this.applyMeshPose(car);
     }
+  }
+
+  public applyCollisionToAi(
+    aiId: string,
+    impactG: number,
+    localDir: Vec3,
+  ): AiCollisionResult | null {
+    const car = this.cars.find((c) => c.id === aiId);
+    if (!car) return null;
+
+    const alreadyDnf = car.dnf;
+    const mag = Math.max(0.01, Math.hypot(localDir.x, localDir.y, localDir.z));
+    const nx = localDir.x / mag;
+    const ny = localDir.y / mag;
+    const nz = localDir.z / mag;
+    const refDt = 0.05;
+    const refDv = impactG * 9.81 * refDt;
+    const q = car.orientation;
+    const carVel: Vec3 = {
+      x: -Math.sin(car.yawRad) * car.speedMs,
+      y: 0,
+      z: -Math.cos(car.yawRad) * car.speedMs,
+    };
+
+    const appliedG = applyImpactDamage(car.damage, {
+      deltaVelLocal: { x: nx * refDv, y: ny * refDv, z: nz * refDv },
+      deltaVelWorld: { x: nx * refDv, y: ny * refDv, z: nz * refDv },
+      gravity: 9.81,
+      dt: refDt,
+      carPos: car.position,
+      carRot: { x: q.x, y: q.y, z: q.z, w: q.w },
+      carVel,
+      wheelMounts: [
+        CAR_SPEC_2026.wheels[0].mount,
+        CAR_SPEC_2026.wheels[1].mount,
+        CAR_SPEC_2026.wheels[2].mount,
+        CAR_SPEC_2026.wheels[3].mount,
+      ],
+    });
+
+    const debris = car.damage.debrisQueue.splice(0, car.damage.debrisQueue.length);
+    car.mesh.applyDamageVisuals(car.damage);
+
+    const term = isTerminalDamage(car.damage);
+    let dnfTriggered = false;
+    if (term.terminal && !alreadyDnf) {
+      car.dnf = true;
+      car.dnfReason = term.reasonTr;
+      dnfTriggered = true;
+    }
+
+    return {
+      applied: appliedG > 0 || debris.length > 0,
+      dnfTriggered,
+      reasonTr: term.reasonTr,
+      position: { ...car.position },
+      s: car.s,
+      driverName: car.driverName,
+      debris,
+    };
   }
 
   public update(
@@ -269,6 +362,8 @@ export class AiDriverManager {
     playerPos: Vec3,
     playerProgress: number,
     speedLimitMs = 999,
+    playerSpeedMs = 0,
+    safetyCar: SafetyCarFollowState | null = null,
   ): void {
     if (!this.circuit || this.cars.length === 0) return;
 
@@ -282,12 +377,56 @@ export class AiDriverManager {
       this.raceElapsedSec += safeDt;
     }
 
+    const scActive = Boolean(safetyCar?.active);
+    const scS = safetyCar?.s ?? 0;
+    const scSpeed = Math.max(0, safetyCar?.speedMs ?? 0);
+
+    // Precompute SC queue order (closest behind SC first) so AI never leapfrog behind SC
+    const scOrderRank = new Map<string, { prevCar: AiCarState | null; gapToSc: number }>();
+    if (scActive) {
+      const queued = this.cars
+        .filter((c) => !c.dnf)
+        .map((c) => ({
+          car: c,
+          gapToSc: ((scS - c.s) % len + len) % len,
+        }))
+        .filter((x) => x.gapToSc > 0 && x.gapToSc < 220)
+        .sort((a, b) => a.gapToSc - b.gapToSc);
+      for (let q = 0; q < queued.length; q++) {
+        scOrderRank.set(queued[q].car.id, {
+          prevCar: q > 0 ? queued[q - 1].car : null,
+          gapToSc: queued[q].gapToSc,
+        });
+      }
+    }
+
     for (let i = 0; i < this.cars.length; i++) {
       const car = this.cars[i];
       const currentSample = sampleCircuitAtDistance(circuit, car.s);
 
       if (!raceActive) {
         const targetQ = this.computeTargetQuat(currentSample.right, currentSample.up, currentSample.tangent, 0);
+        car.orientation.slerp(targetQ, 1 - Math.exp(-8 * safeDt));
+        this.applyMeshPose(car);
+        continue;
+      }
+
+      // 0. DNF cars gently pull onto the run-off shoulder and coast to a stop
+      if (car.dnf) {
+        const shoulderSide = car.lateralOffset >= 0 ? 1 : -1;
+        const shoulderLat = shoulderSide * Math.min(currentSample.roadWidth * 0.48 + 1.8, currentSample.roadWidth * 0.5 + 2.4);
+        car.targetLateral = shoulderLat;
+        const latErr = car.targetLateral - car.lateralOffset;
+        car.lateralVel = Math.max(-2.0, Math.min(2.0, latErr * 1.6));
+        car.lateralOffset += car.lateralVel * safeDt;
+        car.speedMs = Math.max(0, car.speedMs - 14 * safeDt);
+        const dsStop = car.speedMs * safeDt;
+        car.s = (car.s + dsStop) % len;
+        car.wheelRot += (car.speedMs / wheelRadius) * safeDt;
+        const stopSample = sampleCircuitAtDistance(circuit, car.s);
+        car.position = getOffsetPoint(stopSample, car.lateralOffset, 0.65);
+        car.steerAngleRad *= Math.exp(-6 * safeDt);
+        const targetQ = this.computeTargetQuat(stopSample.right, stopSample.up, stopSample.tangent, 0);
         car.orientation.slerp(targetQ, 1 - Math.exp(-8 * safeDt));
         this.applyMeshPose(car);
         continue;
@@ -311,7 +450,14 @@ export class AiDriverManager {
       // Subtle competitive rubber-banding keeps battles alive without fake teleporting
       const progressGap = playerProgress - car.totalProgress;
       const rubberBand = Math.max(0.95, Math.min(1.05, 1.0 + progressGap * 0.00014));
-      let targetSpeed = minLookTarget * diff.paceScale * car.skillJitter * rubberBand;
+      // Wing damage slows the AI car (0.82x..0.94x pace)
+      const wingDamagePenalty =
+        car.damage.frontWingDetached || car.damage.rearWingDetached
+          ? 0.82
+          : Math.min(car.damage.frontWing, car.damage.rearWing) < 0.88
+            ? 0.86 + Math.min(car.damage.frontWing, car.damage.rearWing) * 0.09
+            : 1.0;
+      let targetSpeed = minLookTarget * diff.paceScale * car.skillJitter * rubberBand * wingDamagePenalty;
 
       if (car.finished) {
         targetSpeed = Math.min(targetSpeed, 42);
@@ -328,13 +474,50 @@ export class AiDriverManager {
 
       // 2. Clean Start Lane Hold (first 110m after launch) — zero Turn 1 weaving chaos
       let desiredLat = car.gridLaneOffset;
-      if (car.totalProgress > START_HOLD_LANE_METERS) {
+      const scEntry = scActive ? scOrderRank.get(car.id) : undefined;
+      const scGapAheadRaw = scActive ? ((scS - car.s) % len + len) % len : 99999;
+      const aheadOfSc = scActive && scGapAheadRaw > len - 35;
+
+      if (scActive && (scEntry || aheadOfSc)) {
+        // Strict single-file queue behind Safety Car: NO overtaking, smoothly center near 0 (±1.2m max)
+        desiredLat = Math.max(-1.2, Math.min(1.2, car.baseLineOffset * 0.4));
+        if (aheadOfSc) {
+          // Started slightly ahead when SC deployed: slow sharply so SC overtakes cleanly
+          targetSpeed = Math.min(targetSpeed, Math.max(4, scSpeed * 0.45));
+        } else if (scEntry) {
+          const gapToSc = scEntry.gapToSc;
+          if (!scEntry.prevCar) {
+            // Directly behind SC
+            if (gapToSc < 18) {
+              const brakeRatio = Math.max(0, Math.min(1, (gapToSc - 11.0) / 14.0));
+              targetSpeed = Math.min(targetSpeed, scSpeed * brakeRatio);
+            } else {
+              const catchBonus = Math.max(0, Math.min(12, (gapToSc - 24) * 0.25));
+              targetSpeed = Math.min(targetSpeed, scSpeed + catchBonus);
+            }
+          } else {
+            // Behind another queued AI car
+            const gapToAhead = ((scEntry.prevCar.s - car.s) % len + len) % len;
+            if (gapToAhead < 17) {
+              const brakeRatio = Math.max(0, Math.min(1, (gapToAhead - 10.0) / 12.0));
+              targetSpeed = Math.min(targetSpeed, scEntry.prevCar.speedMs * brakeRatio);
+            } else {
+              const catchBonus = Math.max(0, Math.min(12, (gapToAhead - 20) * 0.25));
+              targetSpeed = Math.min(targetSpeed, Math.max(scSpeed, scEntry.prevCar.speedMs) + catchBonus);
+            }
+          }
+          // Never exceed SC pace once close in the queue
+          if (gapToSc < 22) {
+            targetSpeed = Math.min(targetSpeed, scSpeed);
+          }
+        }
+      } else if (car.totalProgress > START_HOLD_LANE_METERS) {
         const aheadApex = sampleCircuitAtDistance(circuit, car.s + 30);
         const blendCurv = currentSample.curvature * 0.5 + aheadApex.curvature * 0.5;
         const apexOffset = -Math.sign(blendCurv) * Math.min(Math.abs(blendCurv) * 260, maxLat * 0.72);
         desiredLat = car.baseLineOffset * 0.35 + apexOffset;
 
-        // 3. Smooth AI-to-AI overtaking (with cooldown to prevent zig-zag)
+        // 3. Predictive AI-to-AI collision avoidance & overtaking (scan up to 40m ahead)
         car.overtakeTimer = Math.max(0, car.overtakeTimer - safeDt);
         for (let j = 0; j < this.cars.length; j++) {
           if (i === j) continue;
@@ -343,42 +526,62 @@ export class AiDriverManager {
           if (ds < -len * 0.5) ds += len;
           if (ds > len * 0.5) ds -= len;
 
-          if (ds > 0 && ds < 28) {
+          if (ds > 0 && ds < 40) {
             const dLat = other.lateralOffset - car.lateralOffset;
             const absLat = Math.abs(dLat);
-            if (absLat < 2.8) {
+            if (absLat < 2.9) {
               if (car.overtakeTimer <= 0) {
                 const roomRight = maxLat - other.lateralOffset;
                 const roomLeft = other.lateralOffset + maxLat;
                 car.overtakeSide = roomRight >= roomLeft ? 1 : -1;
-                car.overtakeTimer = 2.4;
+                car.overtakeTimer = 2.0;
               }
-              desiredLat = other.lateralOffset + car.overtakeSide * 2.9;
+              desiredLat = Math.max(
+                -maxLat,
+                Math.min(maxLat, other.lateralOffset + car.overtakeSide * 3.6),
+              );
 
-              if (ds < 9.5 && absLat < 2.15) {
-                targetSpeed = Math.min(targetSpeed, other.speedMs * Math.max(0.76, (ds - 3.5) / 6.0));
+              // Proportional braking based on closing speed when blocked or < 12m
+              const closingSpeed = Math.max(0, car.speedMs - other.speedMs);
+              if (ds < 12 || (closingSpeed > 4 && ds < 26)) {
+                const factor = Math.max(0.15, (ds - 4.2) / 9.5);
+                const safeMatch = Math.max(0, other.speedMs - closingSpeed * 0.35);
+                targetSpeed = Math.min(targetSpeed, other.dnf ? safeMatch * 0.45 : Math.min(safeMatch, other.speedMs * factor));
               }
+            } else if (ds < 6.5 && absLat < 2.6) {
+              // Maintain >= 2.6m side-by-side racing room
+              const pushDir = dLat >= 0 ? -1 : 1;
+              desiredLat = Math.max(-maxLat, Math.min(maxLat, car.lateralOffset + pushDir * 0.9));
             }
           }
         }
 
-        // 4. Player awareness: defend inside line on 'hard', cleanly pass otherwise
+        // 4. Predictive Player collision avoidance (scan up to 40m ahead)
         const pdx = playerPos.x - car.position.x;
         const pdz = playerPos.z - car.position.z;
         const pDistSq = pdx * pdx + pdz * pdz;
-        if (pDistSq < 26 * 26) {
+        if (pDistSq < 42 * 42) {
           const fwdDot = pdx * currentSample.tangent.x + pdz * currentSample.tangent.z;
           const latDot = pdx * currentSample.right.x + pdz * currentSample.right.z;
 
-          if (fwdDot > 0 && fwdDot < 22 && Math.abs(latDot) < 2.7) {
-            // Player ahead — clean overtake around
-            const passDir = latDot >= 0 ? -1 : 1;
-            desiredLat = Math.max(-maxLat, Math.min(maxLat, car.lateralOffset + passDir * 2.8));
-            if (fwdDot < 10 && Math.abs(latDot) < 2.0) {
-              targetSpeed = Math.min(targetSpeed, Math.max(12, car.speedMs * 0.88));
+          if (fwdDot > 0 && fwdDot < 40 && Math.abs(latDot) < 2.9) {
+            // Player ahead — actively steer to the wider clear lane (±3.6m clamped)
+            const roomRight = maxLat - latDot;
+            const roomLeft = latDot + maxLat;
+            const passDir = roomRight >= roomLeft ? 1 : -1;
+            desiredLat = Math.max(-maxLat, Math.min(maxLat, latDot + passDir * 3.6));
+
+            // Proportional braking on closing speed when blocked or < 12m
+            const closingSpeed = Math.max(0, car.speedMs - playerSpeedMs);
+            if (fwdDot < 12 || (closingSpeed > 4 && fwdDot < 24)) {
+              const safeMatch = Math.max(0, playerSpeedMs * Math.max(0.25, (fwdDot - 4.0) / 8.5));
+              targetSpeed = Math.min(targetSpeed, Math.min(safeMatch, car.speedMs - closingSpeed * 0.4));
             }
-          } else if (diff.defendsLine && fwdDot < 0 && fwdDot > -18 && Math.abs(blendCurv) > 0.002) {
-            // Pro AI subtly defends inside corner line once
+          } else if (Math.abs(fwdDot) <= 5.5 && Math.abs(latDot) < 2.6) {
+            // Side-by-side: leave >= 2.6m racing room so AI never side-swipes the player
+            const pushDir = latDot >= 0 ? -1 : 1;
+            desiredLat = Math.max(-maxLat, Math.min(maxLat, car.lateralOffset + pushDir * 1.4));
+          } else if (diff.defendsLine && fwdDot < -5.5 && fwdDot > -18 && Math.abs(blendCurv) > 0.002) {
             const inside = -Math.sign(blendCurv) * maxLat * 0.65;
             desiredLat = inside;
           }
@@ -414,11 +617,13 @@ export class AiDriverManager {
             ? 1.12
             : this.vehicleClass === 'classic_v12'
               ? 1.04
-              : this.vehicleClass === 'electric_fe'
-                ? car.speedMs < 32
-                  ? 1.25
-                  : 0.9
-                : 1.0;
+              : this.vehicleClass === 'safety_gt'
+                ? 0.86
+                : this.vehicleClass === 'electric_fe'
+                  ? car.speedMs < 32
+                    ? 1.25
+                    : 0.9
+                  : 1.0;
         const launchBoost = car.speedMs < 24 ? diff.reactionBoost : 1.0;
         const accel = diff.accelMs2 * dragFactor * launchBoost * classBoost;
         car.speedMs = Math.min(targetSpeed, car.speedMs + accel * safeDt);
@@ -426,9 +631,24 @@ export class AiDriverManager {
         car.speedMs = Math.max(targetSpeed, car.speedMs - diff.brakeMs2 * safeDt);
       }
 
-      // 6. Continuous interpolated advance along spline
+      // 6. Continuous interpolated advance along spline (strictly clamped behind Safety Car!)
       const prevS = car.s;
-      const dsMove = car.speedMs * safeDt;
+      let dsMove = car.speedMs * safeDt;
+      if (scActive && scEntry) {
+        const maxMoveSc = Math.max(0, scEntry.gapToSc - 11.0);
+        if (dsMove > maxMoveSc) {
+          dsMove = maxMoveSc;
+          car.speedMs = Math.min(car.speedMs, scSpeed);
+        }
+        if (scEntry.prevCar) {
+          const gapToAhead = ((scEntry.prevCar.s - car.s) % len + len) % len;
+          const maxMoveAhead = Math.max(0, gapToAhead - 10.0);
+          if (dsMove > maxMoveAhead) {
+            dsMove = maxMoveAhead;
+            car.speedMs = Math.min(car.speedMs, scEntry.prevCar.speedMs);
+          }
+        }
+      }
       car.s = (car.s + dsMove) % len;
       car.totalProgress += dsMove;
       car.wheelRot += (car.speedMs / wheelRadius) * safeDt;
@@ -484,7 +704,7 @@ export class AiDriverManager {
   }
 
   private applyMeshPose(car: AiCarState): void {
-    car.mesh.syncSimplePose(car.position, car.yawRad, car.wheelRot, car.steerAngleRad);
+    car.mesh.syncSimplePose(car.position, car.yawRad, car.wheelRot, car.steerAngleRad, car.damage);
     car.mesh.root.quaternion.copy(car.orientation);
   }
 
@@ -505,6 +725,8 @@ export class AiDriverManager {
       isPlayer: false,
       finished: car.finished,
       finishTimeSec: car.finishTimeSec,
+      dnf: car.dnf,
+      dnfReason: car.dnfReason,
     }));
   }
 

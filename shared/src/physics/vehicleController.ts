@@ -254,6 +254,54 @@ export class VehicleController {
   }
 
   /**
+   * Repositions a stuck/off-track car upright on the track and zeros velocity/spin
+   * WITHOUT repairing crash damage, tire wear, or fuel level.
+   * Use `reset()` for a full repair on race restart / new session.
+   */
+  public repositionOnTrack(position: Vec3, yawRad = 0): void {
+    const rot = quatFromYaw(yawRad);
+    this.body.setTranslation(position, true);
+    this.body.setRotation(rot, true);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.body.resetForces(true);
+    this.body.resetTorques(true);
+
+    this.prevLinVel = vec3();
+    this.currentSteerAngle = 0;
+    this.damageGraceTicks = 8;
+    this.impactCooldownSec = 0;
+
+    for (let i = 0; i < 4; i++) {
+      const w = this.wheels[i];
+      w.prevLength = this.spec.suspension.restLength;
+      w.compression = 0;
+      w.angularVelocity = 0;
+      w.telemetry.angularVelocity = 0;
+      w.telemetry.slipRatio = 0;
+      w.telemetry.steerAngleRad = 0;
+      w.telemetry.absActive = false;
+      w.telemetry.tcActive = false;
+    }
+
+    this.lastTelemetry = this.buildTelemetry(
+      {
+        throttle: 0,
+        brake: 0,
+        steer: 0,
+        shiftUp: false,
+        shiftDown: false,
+        requestedAeroMode: this.aeroState.requestedMode,
+        ersMode: this.powertrainState.ersMode,
+        overtakeActive: false,
+        brakeBias: this.lastTelemetry.brakeBias,
+        assists: { ...this.lastTelemetry.assists },
+      },
+      { longitudinal: 0, lateral: 0 },
+    );
+  }
+
+  /**
    * Returns and clears any pending crash debris events generated during the last step.
    */
   public consumeDebrisEvents(): DebrisEvent[] {
@@ -559,6 +607,8 @@ export class VehicleController {
         overtakeRequested: input.overtakeActive,
         pitLimiter: input.pitLimiter,
         ersBoostOverride: input.ersBoostOverride,
+        extraPowerKw: input.extraPowerKw,
+        speedLimiterOverride: input.speedLimiterOverride,
         dt,
       },
       this.spec.powertrain,
@@ -655,7 +705,11 @@ export class VehicleController {
         const damageGripScale = 0.65 + 0.35 * wheelHealth;
         const tireCompoundGrip = getWheelTireGrip(this.tireState, i, this.isWetSurface);
         const tireGripScale = damageGripScale * tireCompoundGrip;
-        const rearLatBonus = wSpec.isFront ? 1.0 : 1.07;
+        const frontWingLoss = this.damageState.frontWingDetached ? 1.0 : 1 - this.damageState.frontWing;
+        const rearWingLoss = this.damageState.rearWingDetached ? 1.0 : 1 - this.damageState.rearWing;
+        const axleLatScale = wSpec.isFront
+          ? 1 - frontWingLoss * clamp((speedKmh - 45) / 145, 0, 0.56)
+          : 1.07 * (1 - rearWingLoss * clamp((speedKmh - 60) / 160, 0, 0.38));
         const susp = computeSuspensionForce(
           {
             currentLength: sample.length,
@@ -733,14 +787,14 @@ export class VehicleController {
           if (absRes.active) absActive = true;
           if (tcRes.active) tcActive = true;
 
-          // Evaluate Pacejka forces for current sub-step slip (rear 1.07x lateral bonus plants car)
+          // Evaluate Pacejka forces for current sub-step slip (authentic front/rear aero-damage grip balance)
           const tire = computePacejkaTireForces(
             normalLoadN,
             curSlip,
             slipAngleRad,
             this.spec.tire,
             tireGripScale,
-            rearLatBonus,
+            axleLatScale,
           );
           sumLongForce += tire.longitudinalForceN;
           sumLatForce += tire.lateralForceN;
@@ -777,7 +831,8 @@ export class VehicleController {
         if (throttle < 0.02 && brake < 0.02) {
           nextOmega += (freeOmega - nextOmega) * clamp(dt * 14, 0, 1);
         }
-        wState.angularVelocity = clamp(nextOmega, -320, 320);
+        const maxWheelOmega = input.speedLimiterOverride ? 700 : 320;
+        wState.angularVelocity = clamp(nextOmega, -maxWheelOmega, maxWheelOmega);
         wState.rotationAngle += wState.angularVelocity * dt;
 
         // Apply suspension normal force at mount (keeps body roll well-behaved)

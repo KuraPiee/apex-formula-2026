@@ -6,6 +6,7 @@ import {
   computeDamageAeroModifiers,
   createInitialDamageState,
   DAMAGE_THRESHOLDS,
+  isTerminalDamage,
 } from '../damage.js';
 import { createDefaultCarInput } from '../types.js';
 import { VehicleController } from '../vehicleController.js';
@@ -111,9 +112,37 @@ describe('Crash Damage Physics', () => {
     broken.wheelDetached[0] = true;
     const brokenMods = computeDamageAeroModifiers(broken);
 
-    expect(brokenMods.frontDownforceScale).toBeLessThan(0.4);
-    expect(brokenMods.rearDownforceScale).toBeLessThan(0.4);
+    expect(brokenMods.frontDownforceScale).toBeCloseTo(0.1, 4);
+    expect(brokenMods.rearDownforceScale).toBeCloseTo(0.12, 4);
     expect(brokenMods.dragScale).toBeGreaterThan(1.5);
+  });
+
+  it('detects terminal DNF damage for detached wheels or critical chassis health', () => {
+    const intact = createInitialDamageState();
+    expect(isTerminalDamage(intact).terminal).toBe(false);
+
+    // Wing-only damage is repairable in the pits (NOT terminal)
+    const wingOnly = createInitialDamageState();
+    wingOnly.frontWing = 0;
+    wingOnly.frontWingDetached = true;
+    wingOnly.rearWing = 0;
+    wingOnly.rearWingDetached = true;
+    wingOnly.chassisHealth = 0.45;
+    expect(isTerminalDamage(wingOnly).terminal).toBe(false);
+
+    // Detached wheel is terminal DNF
+    const wheelOff = createInitialDamageState();
+    wheelOff.wheelDetached[1] = true;
+    const wheelRes = isTerminalDamage(wheelOff);
+    expect(wheelRes.terminal).toBe(true);
+    expect(wheelRes.reasonTr).toBe('TEKERLEK KOPTU — YARIŞ DIŞI');
+
+    // Critical chassis damage <= 0.16 is terminal DNF
+    const chassisDead = createInitialDamageState();
+    chassisDead.chassisHealth = 0.16;
+    const chassisRes = isTerminalDamage(chassisDead);
+    expect(chassisRes.terminal).toBe(true);
+    expect(chassisRes.reasonTr).toBe('AĞIR ŞASİ HASARI — YARIŞ DIŞI');
   });
 });
 
@@ -178,6 +207,63 @@ describe('VehicleController crash damage integration', () => {
     expect(extHit.damage.lastImpactG).toBeCloseTo(21, 0);
     expect(car.consumeDebrisEvents().some((d) => d.part === 'frontWing')).toBe(true);
 
+    // Drive briefly to burn fuel & wear tires, then verify repositionOnTrack preserves damage/tires/fuel
+    for (let i = 0; i < 90; i++) {
+      car.step(FIXED_PHYSICS_DT, { ...input, throttle: 0.9 });
+      world.step();
+    }
+    const beforeReposition = car.getTelemetry();
+    expect(beforeReposition.damage.frontWingDetached).toBe(true);
+    expect(beforeReposition.fuelKg).toBeLessThan(35);
+    expect(beforeReposition.tireState.avgWear).toBeLessThan(1);
+
+    car.repositionOnTrack({ x: 5, y: 0.72, z: -10 }, 0.25);
+    const afterReposition = car.getTelemetry();
+    expect(afterReposition.position.x).toBeCloseTo(5, 3);
+    expect(afterReposition.position.z).toBeCloseTo(-10, 3);
+    expect(afterReposition.speedKmh).toBeLessThan(0.1);
+    expect(afterReposition.damage.frontWingDetached).toBe(true);
+    expect(afterReposition.damage.chassisHealth).toBeCloseTo(beforeReposition.damage.chassisHealth, 5);
+    expect(afterReposition.fuelKg).toBeCloseTo(beforeReposition.fuelKg, 5);
+    expect(afterReposition.tireState.avgWear).toBeCloseTo(beforeReposition.tireState.avgWear, 5);
+
     world.free();
+  });
+
+  it('causes sharp high-speed front understeer when front wing is detached', () => {
+    const createScenario = (detachFrontWing: boolean) => {
+      const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+      world.timestep = FIXED_PHYSICS_DT;
+      const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+      world.createCollider(RAPIER.ColliderDesc.cuboid(2500, 0.5, 2500).setFriction(1.0), groundBody);
+      const car = new VehicleController(world, { position: { x: 0, y: 0.72, z: 0 } });
+      const input = createDefaultCarInput();
+      input.throttle = 1;
+
+      // Accelerate to high speed (~200+ km/h)
+      for (let i = 0; i < 240; i++) {
+        car.step(FIXED_PHYSICS_DT, input);
+        world.step();
+      }
+      if (detachFrontWing) {
+        car.applyExternalCollision(21, { x: 0, y: 0, z: -1 });
+      }
+      const xBeforeTurn = car.getTelemetry().position.x;
+
+      // Full left turn at high speed for 1 second
+      input.steer = -0.8;
+      for (let i = 0; i < 60; i++) {
+        car.step(FIXED_PHYSICS_DT, input);
+        world.step();
+      }
+      const lateralTurnM = Math.abs(car.getTelemetry().position.x - xBeforeTurn);
+      world.free();
+      return lateralTurnM;
+    };
+
+    const intactTurnM = createScenario(false);
+    const brokenWingTurnM = createScenario(true);
+    // Plowing F1 understeer: broken front wing turns noticeably less at high speed
+    expect(brokenWingTurnM).toBeLessThan(intactTurnM * 0.85);
   });
 });

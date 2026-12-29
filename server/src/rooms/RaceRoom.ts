@@ -10,7 +10,7 @@ const MAX_CHAT_LENGTH = 240;
 const RECONNECT_WINDOW_SEC = 20;
 
 const ALLOWED_WEATHERS = new Set(['day', 'sunset', 'night', 'rain']);
-const ALLOWED_CLASSES = new Set(['af26', 'classic_v10', 'classic_v12', 'electric_fe']);
+const ALLOWED_CLASSES = new Set(['af26', 'classic_v10', 'classic_v12', 'electric_fe', 'safety_gt']);
 const ALLOWED_DIFFICULTIES = new Set(['easy', 'normal', 'hard']);
 
 const activeRoomCodes = new Set<string>();

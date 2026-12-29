@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CAR_SPEC_2026,
   type CarTelemetry,
+  type DamageState,
   type TeamSpec,
   type VehicleClassId,
 } from '@apex/shared';
@@ -63,9 +64,173 @@ interface SuspensionCornerRig {
 
 let cachedFallbackCarbon: { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } | null = null;
 let cachedGroovedTire: { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } | null = null;
+let cachedContactShadowTex: THREE.CanvasTexture | null = null;
+let cachedSafetyGtLivery: { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } | null = null;
 let cachedTireLatheGeoFront: THREE.LatheGeometry | null = null;
 let cachedTireLatheGeoRear: THREE.LatheGeometry | null = null;
 const cachedSidewallTextures = new Map<string, THREE.CanvasTexture>();
+
+/** Soft elliptical ground contact-shadow texture grounding cars onto asphalt & showroom floor. */
+function getContactShadowTexture(): THREE.CanvasTexture {
+  if (cachedContactShadowTex) return cachedContactShadowTex;
+  const w = 256;
+  const h = 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.save();
+  ctx.translate(w * 0.5, h * 0.5);
+  ctx.scale(1.0, 2.0);
+  const g = ctx.createRadialGradient(0, 0, 12, 0, 0, 118);
+  g.addColorStop(0.0, 'rgba(0, 0, 0, 0.94)');
+  g.addColorStop(0.45, 'rgba(0, 0, 0, 0.72)');
+  g.addColorStop(0.75, 'rgba(0, 0, 0, 0.28)');
+  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, 118, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tireSpots = [
+    [w * 0.2, h * 0.2],
+    [w * 0.8, h * 0.2],
+    [w * 0.2, h * 0.8],
+    [w * 0.8, h * 0.8],
+  ];
+  for (const [tx, ty] of tireSpots) {
+    const tg = ctx.createRadialGradient(tx, ty, 4, tx, ty, 38);
+    tg.addColorStop(0, 'rgba(0,0,0,0.72)');
+    tg.addColorStop(1, 'rgba(0,0,0,0.0)');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.arc(tx, ty, 38, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedContactShadowTex = tex;
+  return tex;
+}
+
+/** High-res 1024x512 metallic silver & racing-red GT Safety Car livery (zero real trademarks). */
+function getSafetyGtLiveryTextures(): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  if (cachedSafetyGtLivery) return cachedSafetyGtLivery;
+  const w = 1024;
+  const h = 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  const rc = document.createElement('canvas');
+  rc.width = w;
+  rc.height = h;
+  const rctx = rc.getContext('2d')!;
+
+  const silverGrad = ctx.createLinearGradient(0, 0, w, 0);
+  silverGrad.addColorStop(0.0, '#dce3ec');
+  silverGrad.addColorStop(0.35, '#c8d0da');
+  silverGrad.addColorStop(0.75, '#aeb8c5');
+  silverGrad.addColorStop(1.0, '#96a1b0');
+  ctx.fillStyle = silverGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  rctx.fillStyle = '#242424';
+  rctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.09)';
+  for (let i = 0; i < 1800; i++) {
+    ctx.fillRect((i * 191.3) % w, (i * 89.7) % h, 1.5, 1.5);
+  }
+
+  for (const flip of [false, true]) {
+    ctx.save();
+    if (flip) {
+      ctx.translate(0, h);
+      ctx.scale(1, -1);
+    }
+    ctx.fillStyle = '#e10600';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.16, h * 0.16);
+    ctx.lineTo(w * 0.44, h * 0.16);
+    ctx.lineTo(w * 0.68, h * 0.36);
+    ctx.lineTo(w * 0.56, h * 0.36);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#11151b';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.48, h * 0.16);
+    ctx.lineTo(w * 0.96, h * 0.16);
+    ctx.lineTo(w * 0.96, h * 0.21);
+    ctx.lineTo(w * 0.54, h * 0.21);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.fillStyle = '#e10600';
+  ctx.fillRect(0, h * 0.486, w * 0.98, h * 0.028);
+  ctx.fillStyle = '#11151b';
+  ctx.fillRect(0, h * 0.478, w * 0.98, h * 0.008);
+  ctx.fillRect(0, h * 0.514, w * 0.98, h * 0.008);
+
+  const paintCarbon = (y0: number, y1: number) => {
+    ctx.fillStyle = '#151920';
+    ctx.fillRect(0, y0, w, y1 - y0);
+    rctx.fillStyle = '#888888';
+    rctx.fillRect(0, y0, w, y1 - y0);
+    for (let y = y0; y < y1; y += 8) {
+      for (let x = 0; x < w; x += 8) {
+        if (((x / 8) + (y / 8)) % 2 === 0) {
+          ctx.fillStyle = '#242b36';
+          ctx.fillRect(x, y, 7, 7);
+        }
+      }
+    }
+  };
+  paintCarbon(0, Math.round(h * 0.15));
+  paintCarbon(Math.round(h * 0.85), h);
+
+  const drawDoorText = (text: string, x: number, y: number, px: number, color: string, rot: number) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.font = `italic 900 ${px}px "Barlow Condensed", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillText(text, 2, 2);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  };
+
+  drawDoorText('SAFETY CAR', w * 0.48, h * 0.28, 36, '#0f172a', Math.PI);
+  drawDoorText('SAFETY CAR', w * 0.48, h * 0.72, 36, '#0f172a', 0);
+  drawDoorText('APEX GT', w * 0.24, h * 0.29, 24, '#e10600', Math.PI);
+  drawDoorText('APEX GT', w * 0.24, h * 0.71, 24, '#e10600', 0);
+  drawDoorText('V8 BITURBO', w * 0.74, h * 0.28, 22, '#111827', Math.PI);
+  drawDoorText('V8 BITURBO', w * 0.74, h * 0.72, 22, '#111827', 0);
+  drawDoorText('APEX GT • SC', w * 0.18, h * 0.5, 22, '#111827', Math.PI * 0.5);
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const roughnessMap = new THREE.CanvasTexture(rc);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.anisotropy = 4;
+
+  cachedSafetyGtLivery = { map, roughnessMap };
+  return cachedSafetyGtLivery;
+}
 
 /**
  * Generates a watertight, outward-winding, UV-mapped sculpted loft geometry from cross-section stations.
@@ -718,6 +883,13 @@ export class ProceduralCarMesh {
   private readonly v10BodyGroup = new THREE.Group();
   private readonly v12BodyGroup = new THREE.Group();
   private readonly feBodyGroup = new THREE.Group();
+  private readonly gtCoupeGroup = new THREE.Group();
+  private readonly formulaOnlyParts: THREE.Object3D[] = [];
+  private readonly contactShadowMesh: THREE.Mesh;
+
+  private readonly gtAmberLedMats: THREE.MeshStandardMaterial[] = [];
+  private readonly gtGreenLedMat: THREE.MeshStandardMaterial;
+  private readonly gtWindshieldMat: THREE.MeshPhysicalMaterial;
 
   // Detachable / animated aero & damage groups
   private readonly frontWingGroup = new THREE.Group();
@@ -726,6 +898,7 @@ export class ProceduralCarMesh {
   private readonly fwV10Group = new THREE.Group();
   private readonly fwV12Group = new THREE.Group();
   private readonly fwFeGroup = new THREE.Group();
+  private readonly fwGtGroup = new THREE.Group();
 
   private readonly rearWingGroup = new THREE.Group();
   private readonly rearWingStubGroup = new THREE.Group();
@@ -733,6 +906,7 @@ export class ProceduralCarMesh {
   private readonly rwV10Group = new THREE.Group();
   private readonly rwV12Group = new THREE.Group();
   private readonly rwFeGroup = new THREE.Group();
+  private readonly rwGtGroup = new THREE.Group();
 
   private readonly frontActiveFlap: THREE.Mesh;
   private readonly frontActiveFlapUpper: THREE.Mesh;
@@ -744,6 +918,7 @@ export class ProceduralCarMesh {
   private readonly wheelV10Group = new THREE.Group();
   private readonly wheelV12Group = new THREE.Group();
   private readonly wheelFeGroup = new THREE.Group();
+  private readonly wheelGtGroup = new THREE.Group();
   private readonly shiftLedBezelGroup = new THREE.Group();
   private readonly oledMesh: THREE.Mesh;
   private readonly helmetGroup: THREE.Group;
@@ -802,49 +977,55 @@ export class ProceduralCarMesh {
       color: '#ffffff',
       map: this.currentLiveryMap,
       roughnessMap: this.currentLiveryRough,
-      roughness: 1.0, // Driven by roughnessMap (0.16 gloss paint / 0.54 matte carbon)
-      metalness: 0.44,
+      roughness: 1.0,
+      metalness: 0.48,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.055,
-      reflectivity: 0.98,
+      clearcoatRoughness: 0.045,
+      reflectivity: 1.0,
+      envMapIntensity: 1.55,
     });
     this.primaryMat = new THREE.MeshPhysicalMaterial({
       color: team.primaryColor,
-      roughness: 0.17,
-      metalness: 0.46,
+      roughness: 0.16,
+      metalness: 0.48,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.055,
-      reflectivity: 0.96,
+      clearcoatRoughness: 0.045,
+      reflectivity: 1.0,
+      envMapIntensity: 1.55,
     });
     this.secondaryMat = new THREE.MeshPhysicalMaterial({
       color: team.secondaryColor,
-      roughness: 0.25,
-      metalness: 0.46,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.11,
+      roughness: 0.24,
+      metalness: 0.48,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.10,
+      envMapIntensity: 1.45,
     });
     this.accentMat = new THREE.MeshPhysicalMaterial({
       color: team.accentColor,
-      roughness: 0.17,
-      metalness: 0.38,
+      roughness: 0.16,
+      metalness: 0.40,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.065,
+      clearcoatRoughness: 0.055,
+      envMapIntensity: 1.5,
     });
     const carbonMat = new THREE.MeshStandardMaterial({
       color: '#1b2029',
       map: carbonMap,
       bumpMap: carbonBump,
-      bumpScale: 0.0045,
-      roughness: 0.36,
-      metalness: 0.38,
+      bumpScale: 0.005,
+      roughness: 0.34,
+      metalness: 0.42,
+      envMapIntensity: 1.4,
     });
     const doubleCarbonMat = new THREE.MeshStandardMaterial({
       color: '#1b2029',
       map: carbonMap,
       bumpMap: carbonBump,
-      bumpScale: 0.004,
-      roughness: 0.36,
-      metalness: 0.38,
+      bumpScale: 0.0045,
+      roughness: 0.34,
+      metalness: 0.42,
+      envMapIntensity: 1.4,
       side: THREE.DoubleSide,
     });
     const darkCavityMat = new THREE.MeshStandardMaterial({
@@ -854,13 +1035,37 @@ export class ProceduralCarMesh {
     });
     const titaniumMat = new THREE.MeshStandardMaterial({
       color: '#a3aebc',
-      roughness: 0.24,
-      metalness: 0.9,
+      roughness: 0.22,
+      metalness: 0.92,
+      envMapIntensity: 1.55,
     });
     const chromeMat = new THREE.MeshStandardMaterial({
-      color: '#d8e0eb',
-      roughness: 0.14,
-      metalness: 0.96,
+      color: '#e2e8f0',
+      roughness: 0.12,
+      metalness: 0.98,
+      envMapIntensity: 1.65,
+    });
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    this.gtWindshieldMat = new THREE.MeshPhysicalMaterial({
+      color: '#0d1520',
+      roughness: 0.04,
+      metalness: 0.85,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.02,
+      transparent: true,
+      opacity: 0.82,
+      envMapIntensity: 1.6,
+    });
+    this.gtGreenLedMat = new THREE.MeshStandardMaterial({
+      color: '#16a34a',
+      emissive: '#22c55e',
+      emissiveIntensity: 0.4,
+      roughness: 0.15,
     });
     this.exhaustInnerMat = new THREE.MeshStandardMaterial({
       color: '#2b1e16',
@@ -999,7 +1204,17 @@ export class ProceduralCarMesh {
       this.rearLightMat,
       gloveMat,
       brokenCarbonMat,
+      contactShadowMat,
+      this.gtWindshieldMat,
+      this.gtGreenLedMat,
     );
+
+    // Soft dark ground contact shadow grounding every car onto asphalt & showroom floor
+    this.contactShadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.85, 5.95), contactShadowMat);
+    this.contactShadowMesh.rotation.x = -Math.PI * 0.5;
+    this.contactShadowMesh.position.set(0, -0.34, -0.05);
+    this.contactShadowMesh.renderOrder = -1;
+    this.root.add(this.contactShadowMesh);
 
     // Crisp 512x256 live OLED / LCD / Analog display
     this.oledCanvas = document.createElement('canvas');
@@ -1052,20 +1267,24 @@ export class ProceduralCarMesh {
     const floor = cast(new THREE.Mesh(floorGeo, carbonMat));
     floor.position.set(0, -0.11, 0);
     this.root.add(floor);
+    this.formulaOnlyParts.push(floor);
 
     const skidPlank = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.014, 2.55), titaniumMat);
     skidPlank.position.set(0, -0.158, 0.25);
     this.root.add(skidPlank);
+    this.formulaOnlyParts.push(skidPlank);
 
     const diffuser = cast(new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.16, 0.48), carbonMat));
     diffuser.position.set(0, -0.06, 2.02);
     diffuser.rotation.x = 0.29;
     this.root.add(diffuser);
+    this.formulaOnlyParts.push(diffuser);
     for (let s = -2.5; s <= 2.5; s += 1) {
       const strake = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.15, 0.45), carbonMat);
       strake.position.set(s * 0.18, -0.068, 2.03);
       strake.rotation.x = 0.29;
       this.root.add(strake);
+      this.formulaOnlyParts.push(strake);
     }
 
     // === 2. SCULPTED LOFTED MONOCOQUE (Sleek Needle Nose -> Bulkhead -> Coke-Bottle Tail) ===
@@ -1087,6 +1306,7 @@ export class ProceduralCarMesh {
     );
     const monocoque = cast(new THREE.Mesh(monocoqueGeo, this.liveryMat));
     this.root.add(monocoque);
+    this.formulaOnlyParts.push(monocoque);
 
     // Subtle contoured Shark Fin / Engine Cover Spine (hidden on classic V12)
     const sharkShape = new THREE.Shape();
@@ -1169,6 +1389,7 @@ export class ProceduralCarMesh {
     const rearLed = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.165, 0.036), this.rearLightMat);
     rearLed.position.set(0, 0.05, 2.275);
     this.root.add(rearLed);
+    this.formulaOnlyParts.push(crashCone, rearLed);
 
     // === 2B. SCULPTED LOFTED SIDEPODS & ERA-SPECIFIC BODYWORK ===
     // (a) AF26 Sculpted Undercut Sidepods + Downwash Ramp + Louvers (NO sausages!)
@@ -1366,10 +1587,203 @@ export class ProceduralCarMesh {
     this.feBodyGroup.add(feDiffuserBar, feDiffuserSideL, feDiffuserSideR);
     this.root.add(this.feBodyGroup);
 
+    // (e) APEX GT Safety Car (5th Driveable Class — sculpted AMG-GT-inspired silver/crimson coupe)
+    const gtLivery = getSafetyGtLiveryTextures();
+    const gtBodyMat = new THREE.MeshPhysicalMaterial({
+      color: '#ffffff',
+      map: gtLivery.map,
+      roughnessMap: gtLivery.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.72,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      reflectivity: 1.0,
+      envMapIntensity: 1.65,
+    });
+    const gtDarkGlassMat = new THREE.MeshPhysicalMaterial({
+      color: '#0a1018',
+      roughness: 0.05,
+      metalness: 0.9,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.02,
+      envMapIntensity: 1.6,
+    });
+    const gtRedAccentMat = new THREE.MeshPhysicalMaterial({
+      color: '#e10600',
+      roughness: 0.18,
+      metalness: 0.35,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+    });
+    const gtDrlMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      emissive: '#e0f2fe',
+      emissiveIntensity: 2.2,
+      roughness: 0.1,
+    });
+    const gtTailLedMat = new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#e10600',
+      emissiveIntensity: 2.0,
+      roughness: 0.12,
+    });
+    this.ownedMaterials.push(gtBodyMat, gtDarkGlassMat, gtRedAccentMat, gtDrlMat, gtTailLedMat);
+
+    const gtShellGeo = createLoftedBody(
+      [
+        { z: -2.42, yBottom: -0.10, yTop: 0.25, halfWidth: 0.76, crownPow: 3.4, lowerPow: 3.6, lowerPinch: 0.92 },
+        { z: -2.18, yBottom: -0.13, yTop: 0.37, halfWidth: 0.94, crownPow: 3.2, lowerPow: 3.4, lowerPinch: 0.94 },
+        { z: -1.55, yBottom: -0.15, yTop: 0.44, halfWidth: 0.99, crownPow: 3.0, lowerPow: 3.2, lowerPinch: 0.95 },
+        { z: -0.78, yBottom: -0.16, yTop: 0.48, halfWidth: 0.96, crownPow: 3.2, lowerPow: 3.4, lowerPinch: 0.94 },
+        { z: 0.18, yBottom: -0.16, yTop: 0.50, halfWidth: 0.98, crownPow: 3.2, lowerPow: 3.4, lowerPinch: 0.94 },
+        { z: 1.15, yBottom: -0.15, yTop: 0.52, halfWidth: 1.01, crownPow: 3.0, lowerPow: 3.2, lowerPinch: 0.95 },
+        { z: 1.88, yBottom: -0.13, yTop: 0.46, halfWidth: 0.98, crownPow: 2.9, lowerPow: 3.2, lowerPinch: 0.92 },
+        { z: 2.26, yBottom: -0.09, yTop: 0.35, halfWidth: 0.84, crownPow: 3.2, lowerPow: 3.4, lowerPinch: 0.88 },
+      ],
+      28,
+    );
+    this.gtCoupeGroup.add(cast(new THREE.Mesh(gtShellGeo, gtBodyMat)));
+
+    // Sculpted flush GT smoked glasshouse loft (eliminates ALL sticking-out flat window panels!)
+    const gtGlasshouseGeo = createLoftedBody(
+      [
+        { z: -0.76, yBottom: 0.45, yTop: 0.52, halfWidth: 0.72, crownPow: 3.4, lowerPow: 3.4, lowerPinch: 1.0 },
+        { z: -0.44, yBottom: 0.46, yTop: 0.78, halfWidth: 0.68, crownPow: 3.0, lowerPow: 3.4, lowerPinch: 1.0 },
+        { z: -0.06, yBottom: 0.47, yTop: 0.99, halfWidth: 0.62, crownPow: 2.8, lowerPow: 3.4, lowerPinch: 1.0 },
+        { z: 0.36, yBottom: 0.48, yTop: 1.02, halfWidth: 0.61, crownPow: 2.8, lowerPow: 3.4, lowerPinch: 1.0 },
+        { z: 0.88, yBottom: 0.48, yTop: 0.92, halfWidth: 0.60, crownPow: 2.8, lowerPow: 3.4, lowerPinch: 1.0 },
+        { z: 1.44, yBottom: 0.46, yTop: 0.66, halfWidth: 0.60, crownPow: 3.0, lowerPow: 3.4, lowerPinch: 1.0 },
+        { z: 1.82, yBottom: 0.43, yTop: 0.48, halfWidth: 0.56, crownPow: 3.2, lowerPow: 3.4, lowerPinch: 1.0 },
+      ],
+      24,
+    );
+    const gtGlasshouse = new THREE.Mesh(gtGlasshouseGeo, this.gtWindshieldMat);
+    this.gtCoupeGroup.add(gtGlasshouse);
+
+    // Sleek silver roof skin crowning the glasshouse flush (no protruding seams!)
+    const gtRoofGeo = createLoftedBody(
+      [
+        { z: -0.08, yBottom: 0.97, yTop: 1.035, halfWidth: 0.54, crownPow: 3.0, lowerPow: 3.0, lowerPinch: 1.02 },
+        { z: 0.34, yBottom: 0.99, yTop: 1.06, halfWidth: 0.56, crownPow: 2.8, lowerPow: 3.0, lowerPinch: 1.02 },
+        { z: 0.86, yBottom: 0.90, yTop: 0.975, halfWidth: 0.54, crownPow: 2.8, lowerPow: 3.0, lowerPinch: 1.02 },
+        { z: 1.02, yBottom: 0.84, yTop: 0.895, halfWidth: 0.51, crownPow: 3.0, lowerPow: 3.0, lowerPinch: 1.02 },
+      ],
+      20,
+    );
+    this.gtCoupeGroup.add(cast(new THREE.Mesh(gtRoofGeo, gtBodyMat)));
+
+    // Slim flush A-pillars & door mirrors aligned to raised GT driver sightline
+    for (const side of [-1, 1]) {
+      const aPillar = cast(new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.72, 0.052), carbonMat));
+      aPillar.position.set(side * 0.62, 0.74, -0.36);
+      aPillar.rotation.x = 0.80;
+      aPillar.rotation.z = side * 0.14;
+      const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.030, 0.05), carbonMat);
+      stalk.position.set(side * 0.88, 0.60, -0.46);
+      const mirrorShell = cast(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.095, 0.12), gtRedAccentMat));
+      mirrorShell.position.set(side * 0.99, 0.63, -0.45);
+      mirrorShell.rotation.y = side * 0.18;
+      const mirrorPane = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.068), mirrorGlassMat);
+      mirrorPane.position.set(side * 0.99, 0.63, -0.388);
+      mirrorPane.rotation.y = side * 0.18;
+      this.gtCoupeGroup.add(aPillar, stalk, mirrorShell, mirrorPane);
+    }
+
+    // Dark Alcantara GT Dash shelf sitting cleanly at base of windshield
+    const gtDash = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.09, 0.36), alcantaraMat);
+    gtDash.position.set(0, 0.51, -0.62);
+    this.gtCoupeGroup.add(gtDash);
+
+    // Wide iconic vertical-slat front grille (13 chrome slats)
+    const grilleMouth = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.28, 0.08), darkCavityMat);
+    grilleMouth.position.set(0, 0.06, -2.41);
+    this.gtCoupeGroup.add(grilleMouth);
+    for (let s = -6; s <= 6; s++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.25, 0.045), chromeMat);
+      slat.position.set(s * 0.082, 0.06, -2.445);
+      this.gtCoupeGroup.add(slat);
+    }
+    const grilleFrameTop = new THREE.Mesh(new THREE.BoxGeometry(1.20, 0.025, 0.06), chromeMat);
+    grilleFrameTop.position.set(0, 0.20, -2.435);
+    const grilleBadge = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.042, 0.03), gtRedAccentMat);
+    grilleBadge.position.set(0, 0.06, -2.465);
+    this.gtCoupeGroup.add(grilleFrameTop, grilleBadge);
+
+    for (const side of [-1, 1]) {
+      const hlBox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.10, 0.18), darkCavityMat);
+      hlBox.position.set(side * 0.68, 0.25, -2.26);
+      hlBox.rotation.y = side * -0.22;
+      const drlBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.024, 0.04), gtDrlMat);
+      drlBar.position.set(side * 0.68, 0.27, -2.35);
+      drlBar.rotation.y = side * -0.22;
+      const hlPupil = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), gtDrlMat);
+      hlPupil.position.set(side * 0.66, 0.24, -2.34);
+      const hoodVent = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.44), darkCavityMat);
+      hoodVent.position.set(side * 0.34, 0.46, -1.26);
+      hoodVent.rotation.x = 0.05;
+      const sideSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 2.28), carbonMat);
+      sideSkirt.position.set(side * 0.96, -0.15, -0.05);
+      const sideSkirtRed = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.018, 2.28), gtRedAccentMat);
+      sideSkirtRed.position.set(side * 0.96, -0.11, -0.05);
+      this.gtCoupeGroup.add(hlBox, drlBar, hlPupil, hoodVent, sideSkirt, sideSkirtRed);
+    }
+
+    const gtDiffuser = cast(new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.20, 0.22), carbonMat));
+    gtDiffuser.position.set(0, -0.04, 2.21);
+    this.gtCoupeGroup.add(gtDiffuser);
+    for (let s = -2; s <= 2; s++) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.17, 0.18), carbonMat);
+      fin.position.set(s * 0.24, -0.04, 2.28);
+      this.gtCoupeGroup.add(fin);
+    }
+    for (const side of [-1, 1]) {
+      for (const off of [0.48, 0.60]) {
+        const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.16, 12), chromeMat);
+        tip.rotation.x = Math.PI * 0.5;
+        tip.position.set(side * off, -0.05, 2.29);
+        const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.17, 10), darkCavityMat);
+        hole.rotation.x = Math.PI * 0.5;
+        hole.position.set(side * off, -0.05, 2.295);
+        this.gtCoupeGroup.add(tip, hole);
+      }
+    }
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.048, 0.04), gtTailLedMat);
+    tailBar.position.set(0, 0.30, 2.26);
+    this.gtCoupeGroup.add(tailBar);
+
+    const lbBaseL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.16), titaniumMat);
+    lbBaseL.position.set(-0.36, 1.07, 0.24);
+    const lbBaseR = lbBaseL.clone();
+    lbBaseR.position.x = 0.36;
+    const lbHousing = cast(new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.075, 0.20), carbonMat));
+    lbHousing.position.set(0, 1.12, 0.24);
+    this.gtCoupeGroup.add(lbBaseL, lbBaseR, lbHousing);
+
+    for (const side of [-1, 1]) {
+      const amberMat = new THREE.MeshStandardMaterial({
+        color: '#f59e0b',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.4,
+        roughness: 0.12,
+      });
+      this.ownedMaterials.push(amberMat);
+      this.gtAmberLedMats.push(amberMat);
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.062, 0.22), amberMat);
+      pod.position.set(side * 0.32, 1.12, 0.24);
+      this.gtCoupeGroup.add(pod);
+    }
+    const greenCenter = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.062, 0.22), this.gtGreenLedMat);
+    greenCenter.position.set(0, 1.12, 0.24);
+    this.gtCoupeGroup.add(greenCenter);
+
+    this.gtCoupeGroup.visible = false;
+    this.root.add(this.gtCoupeGroup);
+
     // === 4. PRO COCKPIT INTERIOR, HALO, MIRRORS, HELMET & STEERING WHEEL ===
     const cockpitTub = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.90), darkCavityMat);
     cockpitTub.position.set(0, 0.21, -0.32);
     this.root.add(cockpitTub);
+    this.formulaOnlyParts.push(cockpitTub);
 
     for (const side of [-1, 1]) {
       const tubRim = cast(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.065, 0.86), carbonMat));
@@ -1382,6 +1796,7 @@ export class ProceduralCarMesh {
       strap.position.set(side * 0.095, 0.305, -0.10);
       strap.rotation.x = 0.55;
       this.root.add(strap);
+      this.formulaOnlyParts.push(tubRim, bolster, strap);
     }
 
     const dashCowl = cast(new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.075, 0.18), carbonMat));
@@ -1400,6 +1815,7 @@ export class ProceduralCarMesh {
     headrestPad.rotation.z = Math.PI * 0.975;
     headrestPad.position.set(0, 0.37, 0.01);
     this.root.add(headrestPad);
+    this.formulaOnlyParts.push(dashCowl, headrest, headrestPad);
 
     // Driver Helmet Group (hidden automatically in Cockpit view)
     this.helmetGroup = new THREE.Group();
@@ -1455,6 +1871,7 @@ export class ProceduralCarMesh {
       glass.position.set(side * 0.46, 0.375, -0.461);
       glass.rotation.y = side * 0.18;
       this.root.add(stalkMain, stalkOuter, housing, mirrorAccent, glass);
+      this.formulaOnlyParts.push(stalkMain, stalkOuter, housing, mirrorAccent, glass);
     }
 
     // === 4B. ERA-SPECIFIC STEERING WHEELS & LIVE 512x256 DISPLAY ===
@@ -1528,6 +1945,20 @@ export class ProceduralCarMesh {
       this.wheelFeGroup.add(feBar);
     }
     this.steeringWheelGroup.add(this.wheelFeGroup);
+
+    // (e) GT Flat-Bottom Alcantara Steering Wheel with Red 12-o'clock Marker
+    const gtRimTop = new THREE.Mesh(new THREE.TorusGeometry(0.142, 0.018, 10, 22, Math.PI * 1.15), alcantaraMat);
+    gtRimTop.rotation.z = -Math.PI * 0.075;
+    const gtFlatBot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 0.028), alcantaraMat);
+    gtFlatBot.position.set(0, -0.105, 0);
+    const gtTopStripe = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.04, 0.032), gtRedAccentMat);
+    gtTopStripe.position.set(0, 0.142, 0);
+    const gtSpokeH = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.032, 0.018), chromeMat);
+    gtSpokeH.position.set(0, -0.01, -0.004);
+    const gtHub = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.022), carbonMat);
+    gtHub.position.set(0, 0.01, -0.002);
+    this.wheelGtGroup.add(gtRimTop, gtFlatBot, gtTopStripe, gtSpokeH, gtHub);
+    this.steeringWheelGroup.add(this.wheelGtGroup);
 
     for (const side of [-1, 1]) {
       const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.135, 12), alcantaraMat);
@@ -1684,6 +2115,20 @@ export class ProceduralCarMesh {
       this.fwFeGroup.add(leadLed, tipFin);
     }
     this.frontWingGroup.add(this.fwFeGroup);
+
+    const gtSplitter = cast(new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.032, 0.42), carbonMat));
+    gtSplitter.position.set(0, -0.145, -2.36);
+    const gtSplitterLip = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.018, 0.045), gtRedAccentMat);
+    gtSplitterLip.position.set(0, -0.145, -2.565);
+    this.fwGtGroup.add(gtSplitter, gtSplitterLip);
+    for (const side of [-1, 1]) {
+      const canard = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.24), carbonMat);
+      canard.position.set(side * 0.90, 0.04, -2.26);
+      canard.rotation.x = -0.35;
+      canard.rotation.z = side * 0.18;
+      this.fwGtGroup.add(canard);
+    }
+    this.frontWingGroup.add(this.fwGtGroup);
     this.root.add(this.frontWingGroup);
 
     // Front wing broken carbon stub (shown when detached)
@@ -1848,6 +2293,19 @@ export class ProceduralCarMesh {
       this.rwFeGroup.add(tailWing, tailEdgeLed, lowerPodWing);
     }
     this.rearWingGroup.add(this.rwFeGroup);
+
+    const gtWingBlade = cast(new THREE.Mesh(createSweptAirfoilGeo(1.74, 0.28, 0.24, 0.034, 0.04, 0, 0.02), carbonMat));
+    gtWingBlade.position.set(0, 0.72, 2.02);
+    gtWingBlade.rotation.x = -0.16;
+    this.rwGtGroup.add(gtWingBlade);
+    for (const side of [-1, 1]) {
+      const gtStanchion = cast(new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.26, 0.16), carbonMat));
+      gtStanchion.position.set(side * 0.42, 0.59, 1.98);
+      const gtEp = cast(new THREE.Mesh(createEndplateGeo([[-0.18, -0.09], [0.18, -0.09], [0.18, 0.12], [-0.14, 0.12]], 0.026), gtRedAccentMat));
+      gtEp.position.set(side * 0.87, 0.72, 2.02);
+      this.rwGtGroup.add(gtStanchion, gtEp);
+    }
+    this.rearWingGroup.add(this.rwGtGroup);
     this.root.add(this.rearWingGroup);
 
     // Rear wing broken stub (shown when detached)
@@ -1879,7 +2337,11 @@ export class ProceduralCarMesh {
       const trackRodMesh = w.isFront ? new THREE.Mesh(rodGeo, titaniumMat) : null;
 
       this.root.add(upperFrontMesh, upperRearMesh, lowerFrontMesh, lowerRearMesh, pushrodMesh);
-      if (trackRodMesh) this.root.add(trackRodMesh);
+      this.formulaOnlyParts.push(upperFrontMesh, upperRearMesh, lowerFrontMesh, lowerRearMesh, pushrodMesh);
+      if (trackRodMesh) {
+        this.root.add(trackRodMesh);
+        this.formulaOnlyParts.push(trackRodMesh);
+      }
 
       this.suspensionRigs.push({
         isFront: w.isFront,
@@ -2069,7 +2531,14 @@ export class ProceduralCarMesh {
     const isV10 = classId === 'classic_v10';
     const isV12 = classId === 'classic_v12';
     const isFe = classId === 'electric_fe';
+    const isGt = classId === 'safety_gt';
 
+    for (const part of this.formulaOnlyParts) {
+      part.visible = !isGt;
+    }
+
+    this.gtCoupeGroup.visible = isGt;
+    this.helmetGroup.visible = !isGt && !this.isCockpitView;
     this.haloGroup.visible = isAf26 || isFe;
     this.haloFeGlowGroup.visible = isFe;
 
@@ -2077,27 +2546,41 @@ export class ProceduralCarMesh {
     this.v10BodyGroup.visible = isV10;
     this.v12BodyGroup.visible = isV12;
     this.feBodyGroup.visible = isFe;
-    this.engineCoverSpineGroup.visible = !isV12;
+    this.engineCoverSpineGroup.visible = !isV12 && !isGt;
     this.tCamGroup.visible = isAf26 || isV10;
     this.exhaustModernGroup.visible = isAf26 || isV10;
     this.exhaustV12Group.visible = isV12;
-    this.airboxGroup.visible = !isFe;
+    this.airboxGroup.visible = !isFe && !isGt;
 
     this.fwAf26Group.visible = isAf26;
     this.fwV10Group.visible = isV10;
     this.fwV12Group.visible = isV12;
     this.fwFeGroup.visible = isFe;
+    this.fwGtGroup.visible = isGt;
 
     this.rwAf26Group.visible = isAf26;
     this.rwV10Group.visible = isV10;
     this.rwV12Group.visible = isV12;
     this.rwFeGroup.visible = isFe;
+    this.rwGtGroup.visible = isGt;
 
     this.wheelAf26Group.visible = isAf26;
     this.wheelV10Group.visible = isV10;
     this.wheelV12Group.visible = isV12;
     this.wheelFeGroup.visible = isFe;
-    this.shiftLedBezelGroup.visible = isAf26 || isV10;
+    this.wheelGtGroup.visible = isGt;
+    this.shiftLedBezelGroup.visible = isAf26 || isV10 || isGt;
+
+    if (isGt) {
+      // Elevate steering wheel inside GT coupe glasshouse, clear above y=0.50 beltline
+      this.steeringWheelGroup.position.set(0, 0.65, -0.42);
+      this.leftShoulderLocal.set(-0.20, 0.54, -0.08);
+      this.rightShoulderLocal.set(0.20, 0.54, -0.08);
+    } else {
+      this.steeringWheelGroup.position.set(0, 0.365, -0.45);
+      this.leftShoulderLocal.set(-0.20, 0.27, -0.10);
+      this.rightShoulderLocal.set(0.20, 0.27, -0.10);
+    }
 
     if (isV12) {
       this.oledMesh.position.set(0, 0.032, 0.012);
@@ -2105,6 +2588,9 @@ export class ProceduralCarMesh {
     } else if (isV10) {
       this.oledMesh.position.set(0, 0.012, 0.0135);
       this.oledMesh.scale.set(0.86, 0.86, 1);
+    } else if (isGt) {
+      this.oledMesh.position.set(0, 0.022, 0.015);
+      this.oledMesh.scale.set(0.88, 0.88, 1);
     } else {
       this.oledMesh.position.set(0, 0.016, 0.0135);
       this.oledMesh.scale.set(1, 1, 1);
@@ -2145,10 +2631,26 @@ export class ProceduralCarMesh {
   }
 
   private updateArticulatedLinks(wheelDetached: readonly [boolean, boolean, boolean, boolean]): void {
+    const isGt = this.vehicleClass === 'safety_gt';
     for (let i = 0; i < 4; i++) {
       const rig = this.suspensionRigs[i];
       const pivot = this.wheelPivots[i];
       const detached = wheelDetached[i];
+
+      if (isGt) {
+        rig.upperFrontMesh.visible = false;
+        rig.upperRearMesh.visible = false;
+        rig.lowerFrontMesh.visible = false;
+        rig.lowerRearMesh.visible = false;
+        rig.pushrodMesh.visible = false;
+        if (rig.trackRodMesh) rig.trackRodMesh.visible = false;
+        continue;
+      }
+
+      rig.upperFrontMesh.visible = true;
+      rig.upperRearMesh.visible = true;
+      rig.lowerFrontMesh.visible = true;
+      rig.lowerRearMesh.visible = true;
 
       this.wheelLocalQuat.setFromEuler(pivot.rotation);
 
@@ -2247,6 +2749,10 @@ export class ProceduralCarMesh {
       this.root.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           const mesh = child as THREE.Mesh;
+          if (mesh === this.contactShadowMesh) {
+            mesh.visible = false;
+            return;
+          }
           this.ghostOriginalMaterials.set(mesh, mesh.material);
           this.ghostOriginalShadows.set(mesh, {
             cast: mesh.castShadow,
@@ -2258,6 +2764,7 @@ export class ProceduralCarMesh {
         }
       });
     } else {
+      this.contactShadowMesh.visible = true;
       for (const [mesh, mat] of this.ghostOriginalMaterials) {
         mesh.material = mat;
       }
@@ -2273,11 +2780,14 @@ export class ProceduralCarMesh {
   public setCockpitViewMode(isCockpit: boolean): void {
     if (this.isCockpitView === isCockpit) return;
     this.isCockpitView = isCockpit;
-    this.helmetGroup.visible = !isCockpit;
+    this.helmetGroup.visible = !isCockpit && this.vehicleClass !== 'safety_gt';
     this.haloPillarMat.transparent = isCockpit;
     this.haloPillarMat.opacity = isCockpit ? 0.28 : 1.0;
     this.haloPillarMat.depthWrite = !isCockpit;
     this.haloPillarMat.needsUpdate = true;
+    this.gtWindshieldMat.opacity = isCockpit ? 0.09 : 0.88;
+    this.gtWindshieldMat.depthWrite = !isCockpit;
+    this.gtWindshieldMat.needsUpdate = true;
   }
 
   public setTireCompound(compound: TireCompound): void {
@@ -2323,6 +2833,73 @@ export class ProceduralCarMesh {
       } else {
         this.shiftLedMats[i].color.set('#1e293b');
       }
+    }
+
+    if (this.vehicleClass === 'safety_gt') {
+      const strobe = t.aero.requestedMode === 'straight';
+      ctx.fillStyle = '#090b10';
+      ctx.fillRect(0, 0, 512, 256);
+      ctx.strokeStyle = strobe ? '#22c55e' : '#e10600';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(4, 4, 504, 248);
+
+      // 12-LED shift bar scaled to 8000 RPM
+      const lit = Math.round(rpmFrac * 12);
+      for (let i = 0; i < 12; i++) {
+        ctx.fillStyle = limiterFlash
+          ? this.flashPhase === 0 ? '#f59e0b' : '#ef4444'
+          : i >= lit ? '#1f2937' : i < 5 ? '#22c55e' : i < 9 ? '#f59e0b' : '#e10600';
+        ctx.fillRect(20 + i * 39.5, 14, 30, 18);
+      }
+
+      const g = t.powertrain.gear;
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '900 124px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(g === -1 ? 'R' : g === 0 ? 'N' : String(g), 256, 122);
+      ctx.font = 'bold 20px monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(`${Math.round(t.powertrain.rpm)} RPM`, 256, 180);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 54px monospace';
+      ctx.fillText(String(Math.round(t.speedKmh)).padStart(3, ' '), 20, 108);
+      ctx.font = 'bold 18px system-ui, sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText('KM/S', 22, 134);
+      ctx.fillStyle = '#e10600';
+      ctx.fillText('V8 BİTURBO', 22, 174);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = strobe ? '#22c55e' : '#f59e0b';
+      ctx.font = '900 26px system-ui, sans-serif';
+      ctx.fillText('ÇAKAR IŞIK', 492, 108);
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText(strobe ? 'YEŞİL / STROBE' : 'SARI / PACE', 492, 140);
+
+      ctx.fillStyle = '#141922';
+      ctx.fillRect(6, 200, 500, 48);
+      if (dmg.list.length > 0) {
+        ctx.fillStyle = dmg.severe ? '#ff4444' : '#facc15';
+        ctx.font = '900 22px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`⚠ HASAR: ${dmg.list.slice(0, 4).join(' ')}`, 16, 232);
+      } else {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 20px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('APEX GT GÜVENLİK ARACI', 18, 232);
+      }
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '900 28px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(lapTimeStr, 492, 234);
+
+      this.oledTex.needsUpdate = true;
+      return;
     }
 
     if (this.vehicleClass === 'classic_v10') {
@@ -2723,6 +3300,59 @@ export class ProceduralCarMesh {
     this.ownedTextures.push(newNose, newFin);
   }
 
+  private applyDamageVisualsInternal(
+    damage?: DamageState,
+  ): readonly [boolean, boolean, boolean, boolean] {
+    const fwDetached = damage?.frontWingDetached ?? false;
+    const rwDetached = damage?.rearWingDetached ?? false;
+    const wDetached: readonly [boolean, boolean, boolean, boolean] = damage?.wheelDetached ?? [
+      false,
+      false,
+      false,
+      false,
+    ];
+
+    this.frontWingGroup.visible = !fwDetached;
+    this.frontWingStubGroup.visible = fwDetached;
+    this.rearWingGroup.visible = !rwDetached;
+    this.rearWingStubGroup.visible = rwDetached;
+
+    if (damage && !fwDetached) {
+      const fwDmg = 1 - damage.frontWing;
+      this.frontWingGroup.rotation.z = fwDmg > 0.15 ? (fwDmg - 0.15) * 0.11 : 0;
+    } else {
+      this.frontWingGroup.rotation.z = 0;
+    }
+    if (damage && !rwDetached) {
+      const rwDmg = 1 - damage.rearWing;
+      this.rearWingGroup.rotation.z = rwDmg > 0.15 ? (rwDmg - 0.15) * -0.09 : 0;
+    } else {
+      this.rearWingGroup.rotation.z = 0;
+    }
+
+    for (let i = 0; i < 4; i++) {
+      this.wheelAssemblies[i].visible = !wDetached[i];
+      this.wheelBrokenStubs[i].visible = wDetached[i];
+    }
+
+    return wDetached;
+  }
+
+  /** Applies crash damage visuals (wing/wheel detachments, skew, broken carbon stubs) for AI or remote cars. */
+  public applyDamageVisuals(damage: DamageState): void {
+    if (this.vehicleClass === 'safety_gt') {
+      const phase = Math.floor(performance.now() / 260) % 4;
+      if (this.gtAmberLedMats.length === 2) {
+        this.gtAmberLedMats[0].emissiveIntensity = phase === 0 || phase === 2 ? 3.0 : 0.25;
+        this.gtAmberLedMats[1].emissiveIntensity = phase === 1 || phase === 3 ? 3.0 : 0.25;
+      }
+      this.gtGreenLedMat.emissiveIntensity = phase === 0 ? 0.9 : 0.2;
+    }
+
+    const wDetached = this.applyDamageVisualsInternal(damage);
+    this.updateArticulatedLinks(wDetached);
+  }
+
   public syncTelemetry(t: CarTelemetry, lapTimeStr = '0:00.000'): void {
     if (t.vehicleClass && t.vehicleClass !== this.vehicleClass) {
       this.setVehicleClass(t.vehicleClass);
@@ -2736,6 +3366,20 @@ export class ProceduralCarMesh {
       this.frontActiveFlap.rotation.x = -0.32 * (1 - open) - 0.04 * open;
       this.frontActiveFlapUpper.rotation.x = -0.46 * (1 - open) - 0.02 * open;
       this.rearActiveFlap.rotation.x = -0.62 * (1 - open) + 0.05 * open;
+    }
+
+    if (this.vehicleClass === 'safety_gt') {
+      // Flashing amber/green Safety Car roof LED lightbar!
+      const now = performance.now();
+      const strobeMode = t.aero.requestedMode === 'straight'; // [F] toggles rapid amber+green strobe
+      const phase = Math.floor(now / (strobeMode ? 110 : 260)) % 4;
+      if (this.gtAmberLedMats.length === 2) {
+        this.gtAmberLedMats[0].emissiveIntensity = phase === 0 || phase === 2 ? 3.2 : 0.25;
+        this.gtAmberLedMats[1].emissiveIntensity = phase === 1 || phase === 3 ? 3.2 : 0.25;
+      }
+      this.gtGreenLedMat.emissiveIntensity = strobeMode
+        ? phase % 2 === 0 ? 3.4 : 0.35
+        : phase === 0 ? 0.9 : 0.2;
     }
 
     if (this.vehicleClass === 'electric_fe') {
@@ -2781,33 +3425,7 @@ export class ProceduralCarMesh {
       this.rearLightMat.emissiveIntensity = t.brake > 0.1 ? 2.5 : 0.7;
     }
 
-    const damage = t.damage;
-    const fwDetached = damage?.frontWingDetached ?? false;
-    const rwDetached = damage?.rearWingDetached ?? false;
-    const wDetached: readonly [boolean, boolean, boolean, boolean] = damage?.wheelDetached ?? [
-      false,
-      false,
-      false,
-      false,
-    ];
-
-    this.frontWingGroup.visible = !fwDetached;
-    this.frontWingStubGroup.visible = fwDetached;
-    this.rearWingGroup.visible = !rwDetached;
-    this.rearWingStubGroup.visible = rwDetached;
-
-    if (damage && !fwDetached) {
-      const fwDmg = 1 - damage.frontWing;
-      this.frontWingGroup.rotation.z = fwDmg > 0.15 ? (fwDmg - 0.15) * 0.11 : 0;
-    } else {
-      this.frontWingGroup.rotation.z = 0;
-    }
-    if (damage && !rwDetached) {
-      const rwDmg = 1 - damage.rearWing;
-      this.rearWingGroup.rotation.z = rwDmg > 0.15 ? (rwDmg - 0.15) * -0.09 : 0;
-    } else {
-      this.rearWingGroup.rotation.z = 0;
-    }
+    const wDetached = this.applyDamageVisualsInternal(t.damage);
 
     for (let i = 0; i < 4; i++) {
       const wSpec = CAR_SPEC_2026.wheels[i];
@@ -2817,9 +3435,6 @@ export class ProceduralCarMesh {
       pivot.position.set(wSpec.mount.x, wSpec.mount.y - wTel.suspensionLength, wSpec.mount.z);
       pivot.rotation.y = wTel.steerAngleRad;
       spinner.rotation.x = -wTel.rotationAngle;
-
-      this.wheelAssemblies[i].visible = !wDetached[i];
-      this.wheelBrokenStubs[i].visible = wDetached[i];
     }
 
     this.updateArticulatedLinks(wDetached);
@@ -2831,6 +3446,7 @@ export class ProceduralCarMesh {
     yawRad: number,
     wheelSpinRad: number,
     steerRad = 0,
+    damage?: DamageState,
   ): void {
     this.root.position.set(pos.x, pos.y, pos.z);
     this.root.rotation.set(0, yawRad, 0);
@@ -2845,15 +3461,19 @@ export class ProceduralCarMesh {
       );
       this.wheelPivots[i].rotation.y = wSpec.isFront ? steerRad : 0;
       this.wheelSpinners[i].rotation.x = -wheelSpinRad;
-      this.wheelAssemblies[i].visible = true;
-      this.wheelBrokenStubs[i].visible = false;
     }
 
-    this.frontWingGroup.visible = true;
-    this.frontWingStubGroup.visible = false;
-    this.rearWingGroup.visible = true;
-    this.rearWingStubGroup.visible = false;
-    this.updateArticulatedLinks([false, false, false, false]);
+    if (this.vehicleClass === 'safety_gt') {
+      const phase = Math.floor(performance.now() / 260) % 4;
+      if (this.gtAmberLedMats.length === 2) {
+        this.gtAmberLedMats[0].emissiveIntensity = phase === 0 || phase === 2 ? 3.0 : 0.25;
+        this.gtAmberLedMats[1].emissiveIntensity = phase === 1 || phase === 3 ? 3.0 : 0.25;
+      }
+      this.gtGreenLedMat.emissiveIntensity = phase === 0 ? 0.9 : 0.2;
+    }
+
+    const wDetached = this.applyDamageVisualsInternal(damage);
+    this.updateArticulatedLinks(wDetached);
   }
 
   public dispose(): void {

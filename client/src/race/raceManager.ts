@@ -49,6 +49,8 @@ export interface StandingEntry {
   finished: boolean;
   finishTimeSec: number | null;
   penaltiesSec: number;
+  dnf?: boolean;
+  dnfReason?: string;
 }
 
 export interface RaceSnapshot {
@@ -84,6 +86,8 @@ export interface RaceSnapshot {
   jumpStartWarning: boolean;
   stewardNotice: StewardNotice | null;
   newCompletedLap: { lapTimeSec: number; penaltiesSec: number; valid: boolean } | null;
+  playerDnf: boolean;
+  playerDnfReason: string;
 }
 
 export function formatLapTime(seconds: number | null): string {
@@ -149,6 +153,9 @@ export class RaceManager {
   private jumpStartWarning = false;
   private stewardNotice: StewardNotice | null = null;
   private pendingCompletedLap: { lapTimeSec: number; penaltiesSec: number; valid: boolean } | null = null;
+  private playerDnf = false;
+  private playerDnfReason = '';
+  private dnfFinishTimer = 0;
 
   private lastSnapshot: RaceSnapshot | null = null;
 
@@ -207,6 +214,9 @@ export class RaceManager {
     this.jumpStartWarning = false;
     this.stewardNotice = null;
     this.pendingCompletedLap = null;
+    this.playerDnf = false;
+    this.playerDnfReason = '';
+    this.dnfFinishTimer = 0;
 
     if (mode === 'race') {
       this.phase = 'countdown';
@@ -228,6 +238,23 @@ export class RaceManager {
 
   public isLaunchBlocked(): boolean {
     return this.phase === 'countdown';
+  }
+
+  public isPlayerDnf(): boolean {
+    return this.playerDnf;
+  }
+
+  public triggerPlayerDnf(reasonTr: string): boolean {
+    if (this.playerDnf || this.phase === 'finished' || this.phase === 'idle') return false;
+    this.playerDnf = true;
+    this.playerDnfReason = reasonTr;
+    this.dnfFinishTimer = 2.6;
+    this.pushStewardNotice(`YARIŞ DIŞI (DNF) — ${reasonTr}`, true);
+    return true;
+  }
+
+  public pushNotice(text: string, isPenalty = false): void {
+    this.pushStewardNotice(text, isPenalty);
   }
 
   public isAiActive(): boolean {
@@ -300,6 +327,17 @@ export class RaceManager {
     if (this.collisionCooldown > 0) this.collisionCooldown -= dt;
     if (this.pitSpeedCooldown > 0) this.pitSpeedCooldown -= dt;
     if (this.scInfringeCooldown > 0) this.scInfringeCooldown -= dt;
+
+    // Count down to finish modal after player terminal crash (DNF)
+    if (this.playerDnf && this.phase !== 'finished') {
+      this.dnfFinishTimer -= dt;
+      if (this.dnfFinishTimer <= 0) {
+        this.phase = 'finished';
+        this.playerFinishTimeSec = null;
+      }
+      this.lastSnapshot = this.buildSnapshot(aiSnapshots);
+      return this.lastSnapshot;
+    }
 
     // 1. Update start lights sequence
     if (this.phase === 'countdown') {
@@ -505,6 +543,8 @@ export class RaceManager {
       finished: this.phase === 'finished',
       finishTimeSec: this.playerFinishTimeSec,
       penaltiesSec: this.totalPenaltySec,
+      dnf: this.playerDnf,
+      dnfReason: this.playerDnfReason,
     };
 
     const all = [
@@ -520,10 +560,13 @@ export class RaceManager {
         finished: a.finished,
         finishTimeSec: a.finishTimeSec,
         penaltiesSec: 0,
+        dnf: Boolean(a.dnf),
+        dnfReason: a.dnfReason ?? '',
       })),
     ];
 
     all.sort((a, b) => {
+      if (a.dnf !== b.dnf) return a.dnf ? 1 : -1;
       if (a.finished && b.finished) {
         return (a.finishTimeSec ?? 99999) - (b.finishTimeSec ?? 99999);
       }
@@ -534,7 +577,9 @@ export class RaceManager {
     const leaderProgress = all[0]?.totalProgress ?? 0;
     const standings: StandingEntry[] = all.map((item, idx) => {
       let gapText = '';
-      if (idx === 0) {
+      if (item.dnf) {
+        gapText = 'DNF';
+      } else if (idx === 0) {
         gapText = item.finished && item.finishTimeSec !== null ? formatLapTime(item.finishTimeSec) : 'LİDER';
       } else if (item.finished && item.finishTimeSec !== null && all[0].finishTimeSec !== null) {
         gapText = `+${(item.finishTimeSec - all[0].finishTimeSec).toFixed(2)}s`;
@@ -556,6 +601,8 @@ export class RaceManager {
         finished: item.finished,
         finishTimeSec: item.finishTimeSec,
         penaltiesSec: item.penaltiesSec,
+        dnf: item.dnf,
+        dnfReason: item.dnfReason,
       };
     });
 
@@ -593,6 +640,8 @@ export class RaceManager {
       jumpStartWarning: this.jumpStartWarning,
       stewardNotice: this.stewardNotice ? { ...this.stewardNotice } : null,
       newCompletedLap: this.pendingCompletedLap ? { ...this.pendingCompletedLap } : null,
+      playerDnf: this.playerDnf,
+      playerDnfReason: this.playerDnfReason,
     };
   }
 }

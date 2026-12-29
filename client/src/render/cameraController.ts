@@ -208,18 +208,19 @@ export class CameraController {
     }
 
     if (this.mode === 'cockpit') {
-      // Calibrated Formula 2026 eye-line:
-      // Frames the crisp 512x256 OLED steering wheel in lower third, aero side mirrors on flanks,
-      // slender semi-transparent halo pillar, front tires + animated suspension, and clear track ahead.
+      // Calibrated eye-line for Formula cars (y=0.53) and GT Safety Car cabin (y=0.80):
+      // Frames the crisp 512x256 OLED steering wheel in lower third, side mirrors on flanks,
+      // and clear unobstructed track view ahead over the nose/hood.
+      const isGt = telemetry.vehicleClass === 'safety_gt';
       const eyeX = this.swayLat + shakeX * 0.45;
-      const eyeY = 0.53 + this.bumpOffset + this.swayLong * 0.22 + shakeY * 0.45;
-      const eyeZ = -0.075 + this.swayLong * 0.65;
+      const eyeY = (isGt ? 0.80 : 0.53) + this.bumpOffset + this.swayLong * 0.22 + shakeY * 0.45;
+      const eyeZ = (isGt ? -0.04 : -0.075) + this.swayLong * 0.65;
 
       this.offset.set(eyeX, eyeY, eyeZ).applyQuaternion(this.quat).add(this.carPos);
 
       // Gentle look-into-corner apex anticipation
       const lookX = telemetry.steerAngleRad * 1.45 + this.swayLat * 0.5;
-      const lookY = 0.24 + this.bumpOffset * 2.2 - Math.max(0, -this.swayLong) * 0.6;
+      const lookY = (isGt ? 0.56 : 0.24) + this.bumpOffset * 2.2 - Math.max(0, -this.swayLong) * 0.6;
       this.lookTarget.set(lookX, lookY, -10.5).applyQuaternion(this.quat).add(this.carPos);
 
       // Apply car orientation + subtle G-force head roll for authentic cockpit feel
