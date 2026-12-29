@@ -605,6 +605,26 @@ async function bootstrap(): Promise<void> {
         autoShift: a.autoShift,
       });
     },
+    onBoostToast: (ev) => {
+      if (ev.kind === 'hp') {
+        const pt = vehicle.spec.powertrain;
+        const baseKw =
+          pt.icePeakPowerKw +
+          (vehicle.spec.hasErs || vehicle.spec.engineKind === 'electric'
+            ? pt.mgukMaxPowerKw
+            : 0);
+        const totalBg = Math.round((baseKw + ev.extraPowerKw) * 1.34102);
+        if (ev.reset) {
+          hud.showBoostToast(`MOTOR GÜCÜ SIFIRLANDI • ${totalBg} BG`, 'amber');
+        } else {
+          hud.showBoostToast(`+${ev.extraHp} BG EKLENDİ • GÜNCEL GÜÇ: ${totalBg} BG`, 'cyan');
+        }
+      } else if (ev.speedLimiterOff) {
+        hud.showBoostToast('HIZ LİMİTÖRÜ KALDIRILDI', 'green');
+      } else {
+        hud.showBoostToast('HIZ LİMİTÖRÜ GERİ GELDİ', 'amber');
+      }
+    },
   });
   inputManager.setAssists({
     absEnabled: prefs.absEnabled,

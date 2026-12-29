@@ -24,7 +24,21 @@ Gerçek kayıtlı motor, lastik ve çarpışma ses örnekleri (`SoundEngine` ço
 | `tire_squeal.wav` | Lastik kayma döngüsü (`tires_squal_loop.wav`) | audible-edge / OpenGameArt | CC-BY 3.0 |
 | `crash_1.wav`, `crash_2.wav`, `crash_heavy.wav` | Çarpışma & metal sürtünme efektleri (`01.wav`, `07.wav`, `scrap.wav`) | Halleck / CryHam / Stunt Rally 3 | CC-BY 4.0 |
 
-## 3. Planlanan Dış Assetler (İndirme ve Yerleştirme Listesi)
+## 3. Aktif 3D Araç Modelleri (Kullanıcı Tarafından Sağlanan Sketchfab `.glb` — `client/public/assets/models/`)
+
+Aşağıdaki 5 sıkıştırılmış `.glb` modeli (Draco + WebP optimizasyonu) ilgili araç sınıfı/takım eşleşmelerinde kullanılır; yerel Draco çözücüleri `client/public/draco/` altındadır (`three/examples/jsm/libs/draco/gltf/`, MIT/Apache-2.0):
+
+| Dosya | Eşleşen Sınıf / Takım | Kaynak Arşiv | Durum |
+| --- | --- | --- | --- |
+| `client/public/assets/models/car_2026_red.glb` | `af26` + `kizil-oklar` (`KOR`) | `f1-ferrari-sf26.zip` (Sketchfab — kullanıcı tarafından sağlandı) | Aktif |
+| `client/public/assets/models/car_2026_silver.glb` | `af26` + `borealis` / `obsidian` (`BOR` / `OBS`) | `2026-mercedes-w17 (1).zip` (Sketchfab — kullanıcı tarafından sağlandı) | Aktif |
+| `client/public/assets/models/car_2026_navy.glb` | `af26` + `cobalt` / `alabaster` (`COB` / `ALA`) | `2026-redbull-rb22.zip` (Sketchfab — kullanıcı tarafından sağlandı) | Aktif |
+| `client/public/assets/models/car_2005_v10.glb` | `classic_v10` (tüm takımlar) | `2005-ferrari-f2005.zip` (Sketchfab — kullanıcı tarafından sağlandı) | Aktif |
+| `client/public/assets/models/car_2010_silver.glb` | `classic_v12` (tüm takımlar) | `2010-mercedes-w01.zip` (Sketchfab — kullanıcı tarafından sağlandı) | Aktif |
+
+> Not: Kalan takımlar, `electric_fe` ve `safety_gt` yüksek kaliteli prosedürel 3D gövde modellerini (`proceduralCarMesh.ts`) kullanır. Dış `.glb` modellerinin yeniden dağıtımında ilgili Sketchfab yaratıcısının lisans koşullarına (CC-BY vb.) uyulması gerekir.
+
+## 4. Planlanan Dış Assetler (İndirme ve Yerleştirme Listesi)
 
 Otomatik indirme gerektirmeyen temiz bir başlangıç için Faz 1 tamamen prosedürel modellerle çalışır. Dış modelleri eklemek istediğinizde aşağıdaki kaynaklardan indirip belirtilen klasörlere bırakabilirsiniz; indirdiğinizde lisans bilgisini bu tabloda **Aktif** olarak işaretleyin.
 

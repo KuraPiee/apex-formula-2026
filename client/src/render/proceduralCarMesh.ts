@@ -7,6 +7,7 @@ import {
   type VehicleClassId,
 } from '@apex/shared';
 import type { PbrTextureSet } from './pbrTextures.js';
+import { loadNormalizedGlbCar, resolveGlbModelKey } from './glbCarLoader.js';
 
 export type TireCompound = 'soft' | 'medium' | 'hard' | 'inter' | 'wet';
 
@@ -1026,6 +1027,17 @@ export class ProceduralCarMesh {
   private readonly teamRwPylonGroup = new THREE.Group();
   private readonly teamAirboxGroup = new THREE.Group();
   private readonly teamGtTrimGroup = new THREE.Group();
+
+  // Real Sketchfab GLB model swap container (hides proceduralGroup cleanly when loaded)
+  private readonly proceduralGroup = new THREE.Group();
+  private readonly glbContainerGroup = new THREE.Group();
+  private activeGlbInstance: THREE.Group | null = null;
+  private activeGlbKey: string | null = null;
+  private glbRequestToken = 0;
+  private glbFrontWingNodes: THREE.Object3D[] = [];
+  private glbRearWingNodes: THREE.Object3D[] = [];
+  private glbHelmetNodes: THREE.Object3D[] = [];
+  private disposed = false;
 
   // Shared core & class-swappable lofted body groups
   private readonly haloGroup = new THREE.Group();
@@ -2633,6 +2645,110 @@ export class ProceduralCarMesh {
     this.rebuildTeamAeroPackage(team.id);
     this.setVehicleClass(vehicleClass);
     this.updateArticulatedLinks([false, false, false, false]);
+
+    // Group procedural exterior meshes so real GLB models swap in/out with one visibility toggle
+    const keepAtRoot = new Set<THREE.Object3D>([
+      this.contactShadowMesh,
+      this.steeringWheelGroup,
+      this.leftForearm,
+      this.rightForearm,
+    ]);
+    for (const child of [...this.root.children]) {
+      if (!keepAtRoot.has(child)) {
+        this.proceduralGroup.add(child);
+      }
+    }
+    this.root.add(this.proceduralGroup);
+    this.root.add(this.glbContainerGroup);
+    this.refreshGlbModel();
+  }
+
+  public hasActiveGlb(): boolean {
+    return this.activeGlbInstance !== null;
+  }
+
+  private syncGlbVisibility(): void {
+    const showGlb = this.activeGlbInstance !== null;
+    this.proceduralGroup.visible = !showGlb;
+    this.glbContainerGroup.visible = showGlb;
+    // Keep our live 512x256 OLED steering wheel + gloved hands visible in Cockpit view even on GLB cars
+    const showWheel = !showGlb || this.isCockpitView;
+    this.steeringWheelGroup.visible = showWheel;
+    this.leftForearm.visible = showWheel;
+    this.rightForearm.visible = showWheel;
+    for (const hn of this.glbHelmetNodes) {
+      hn.visible = !this.isCockpitView;
+    }
+  }
+
+  private clearActiveGlb(): void {
+    this.glbFrontWingNodes = [];
+    this.glbRearWingNodes = [];
+    this.glbHelmetNodes = [];
+    if (this.activeGlbInstance) {
+      this.glbContainerGroup.remove(this.activeGlbInstance);
+      this.activeGlbInstance = null;
+    }
+    this.activeGlbKey = null;
+    this.syncGlbVisibility();
+  }
+
+  private refreshGlbModel(): void {
+    const desiredKey = resolveGlbModelKey(this.vehicleClass, this.currentTeamId);
+    if (desiredKey === this.activeGlbKey && (desiredKey === null || this.activeGlbInstance !== null)) {
+      this.syncGlbVisibility();
+      return;
+    }
+
+    const token = ++this.glbRequestToken;
+    if (!desiredKey) {
+      this.clearActiveGlb();
+      return;
+    }
+
+    // Keep previous procedural/GLB visible until new GLB finishes loading (zero blink!)
+    this.activeGlbKey = desiredKey;
+    void loadNormalizedGlbCar(desiredKey).then((cloned) => {
+      if (this.disposed || token !== this.glbRequestToken) return;
+      if (!cloned) {
+        this.clearActiveGlb();
+        return;
+      }
+
+      if (this.activeGlbInstance) {
+        this.glbContainerGroup.remove(this.activeGlbInstance);
+      }
+      this.glbFrontWingNodes = [];
+      this.glbRearWingNodes = [];
+      this.glbHelmetNodes = [];
+
+      cloned.traverse((obj) => {
+        if (!obj.name) return;
+        const lower = obj.name.toLowerCase();
+        if (lower.includes('frontwing') || lower.includes('frontspoiler')) {
+          this.glbFrontWingNodes.push(obj);
+        } else if (lower.includes('rearwing') || lower.includes('rearspoiler')) {
+          this.glbRearWingNodes.push(obj);
+        } else if (lower.includes('helmet') || lower.includes('driver')) {
+          this.glbHelmetNodes.push(obj);
+        }
+      });
+
+      if (this.isGhost && this.ghostMat) {
+        cloned.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = obj as THREE.Mesh;
+            m.material = this.ghostMat!;
+            m.castShadow = false;
+            m.receiveShadow = false;
+          }
+        });
+      }
+
+      this.activeGlbInstance = cloned;
+      this.glbContainerGroup.add(cloned);
+      this.syncGlbVisibility();
+    });
   }
 
   private clearAndDisposeGroup(group: THREE.Group): void {
@@ -3166,6 +3282,7 @@ export class ProceduralCarMesh {
     this.feLedMat.emissiveIntensity = 1.65;
 
     this.lastOledUpdate = 0;
+    this.refreshGlbModel();
   }
 
   private orientLink(mesh: THREE.Mesh, start: THREE.Vector3, end: THREE.Vector3): void {
@@ -3336,6 +3453,7 @@ export class ProceduralCarMesh {
     this.gtWindshieldMat.opacity = isCockpit ? 0.09 : 0.88;
     this.gtWindshieldMat.depthWrite = !isCockpit;
     this.gtWindshieldMat.needsUpdate = true;
+    this.syncGlbVisibility();
   }
 
   public setTireCompound(compound: TireCompound): void {
@@ -3849,6 +3967,7 @@ export class ProceduralCarMesh {
 
     // Rebuild team-specific 3D aero bodywork package!
     this.rebuildTeamAeroPackage(team.id);
+    this.refreshGlbModel();
   }
 
   private applyDamageVisualsInternal(
@@ -3884,6 +4003,14 @@ export class ProceduralCarMesh {
     for (let i = 0; i < 4; i++) {
       this.wheelAssemblies[i].visible = !wDetached[i];
       this.wheelBrokenStubs[i].visible = wDetached[i];
+    }
+
+    // Mirror detachment onto any named GLB wing nodes when present
+    if (this.glbFrontWingNodes.length > 0) {
+      for (const n of this.glbFrontWingNodes) n.visible = !fwDetached;
+    }
+    if (this.glbRearWingNodes.length > 0) {
+      for (const n of this.glbRearWingNodes) n.visible = !rwDetached;
     }
 
     return wDetached;
@@ -4028,6 +4155,9 @@ export class ProceduralCarMesh {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.glbRequestToken++;
+    this.clearActiveGlb();
     this.clearAndDisposeGroup(this.teamAf26AeroGroup);
     this.clearAndDisposeGroup(this.teamRwPylonGroup);
     this.clearAndDisposeGroup(this.teamAirboxGroup);

@@ -37,12 +37,21 @@ export interface WheelConfig {
   brakeAxisIndex: number;
 }
 
+export interface BoostToastEvent {
+  kind: 'hp' | 'limiter';
+  extraPowerKw: number;
+  extraHp: number;
+  speedLimiterOff: boolean;
+  reset?: boolean;
+}
+
 export interface InputManagerCallbacks {
   onCycleCamera: () => void;
   onResetCar: () => void;
   onTogglePause?: () => void;
   onPitRequest?: () => void;
   onCycleNextTire?: () => void;
+  onBoostToast?: (ev: BoostToastEvent) => void;
   onStateChanged?: () => void;
 }
 
@@ -579,8 +588,21 @@ export class InputManager {
       if (!ev.repeat && !editingText) {
         if (ev.shiftKey) {
           this.extraHpStacks = 0;
+          this.callbacks.onBoostToast?.({
+            kind: 'hp',
+            extraPowerKw: 0,
+            extraHp: 0,
+            speedLimiterOff: this.speedLimiterOverride,
+            reset: true,
+          });
         } else {
           this.extraHpStacks = Math.min(25, this.extraHpStacks + 1);
+          this.callbacks.onBoostToast?.({
+            kind: 'hp',
+            extraPowerKw: this.extraHpStacks * 74.57,
+            extraHp: this.extraHpStacks * 100,
+            speedLimiterOff: this.speedLimiterOverride,
+          });
         }
       }
       return;
@@ -591,6 +613,12 @@ export class InputManager {
       ev.stopPropagation();
       if (!ev.repeat && !editingText) {
         this.speedLimiterOverride = !this.speedLimiterOverride;
+        this.callbacks.onBoostToast?.({
+          kind: 'limiter',
+          extraPowerKw: this.extraHpStacks * 74.57,
+          extraHp: this.extraHpStacks * 100,
+          speedLimiterOff: this.speedLimiterOverride,
+        });
       }
       return;
     }

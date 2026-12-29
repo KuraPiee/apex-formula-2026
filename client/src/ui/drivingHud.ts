@@ -144,6 +144,8 @@ export class DrivingHud {
   private radioToastEl!: HTMLElement;
   private radioToastTextEl!: HTMLElement;
   private radioHideTimer: number | null = null;
+  private boostToastEl!: HTMLElement;
+  private boostToastTimer: number | null = null;
 
   // Authentic SVG Tachometer Dial
   private rpmArcEl!: SVGPathElement;
@@ -226,6 +228,16 @@ export class DrivingHud {
     }, 4500);
   }
 
+  public showBoostToast(text: string, accent: 'cyan' | 'amber' | 'green' = 'cyan'): void {
+    this.boostToastEl.textContent = text;
+    this.boostToastEl.className = `boost-toast ${accent}`;
+    if (this.boostToastTimer !== null) window.clearTimeout(this.boostToastTimer);
+    this.boostToastTimer = window.setTimeout(() => {
+      this.boostToastEl.classList.add('hidden');
+      this.boostToastTimer = null;
+    }, 2200);
+  }
+
   private buildDom(): void {
     const podsMarkup = Array.from(
       { length: 5 },
@@ -269,6 +281,9 @@ export class DrivingHud {
 
       <!-- Top-Center Broadcast Alert Banners -->
       <div class="hud-alert-stack" id="hud-alert-stack"></div>
+
+      <!-- Brief subtle toast popup (auto-fades in 2.2s) -->
+      <div class="boost-toast hidden" id="hud-boost-toast"></div>
 
       <!-- Broadcast Live Pit Stop Overlay -->
       <div class="pit-stop-overlay hidden" id="hud-pit-overlay">
@@ -485,6 +500,7 @@ export class DrivingHud {
     this.telGraphCtx = this.telGraphCanvas.getContext('2d')!;
     this.radioToastEl = this.root.querySelector('#hud-radio-toast')!;
     this.radioToastTextEl = this.root.querySelector('#hud-radio-text')!;
+    this.boostToastEl = this.root.querySelector('#hud-boost-toast')!;
 
     this.rpmArcEl = this.root.querySelector('#hud-rpm-arc')!;
     this.throttleArcEl = this.root.querySelector('#hud-throttle-arc')!;
