@@ -2,11 +2,15 @@ import { clamp, rotateVecByQuat, vAdd, vLen, vScale, type Quat, type Vec3 } from
 import type { DamagePart, DamageState, DebrisEvent } from './types.js';
 
 export const DAMAGE_THRESHOLDS = {
-  wingDamageG: 10,
-  wingDetachG: 22,
-  wheelDamageG: 12,
-  wheelDetachG: 26,
-  chassisDamageG: 10,
+  /** Light brush / car-to-car rub causing 15-30% wing/wheel wear */
+  minorImpactG: 7.0,
+  wingDamageG: 7.0,
+  /** Heavy frontal/rear impact detaching the wing */
+  wingDetachG: 19.0,
+  wheelDamageG: 8.5,
+  /** Severe side/corner impact breaking off the wheel & suspension */
+  wheelDetachG: 22.0,
+  chassisDamageG: 7.0,
   impactCooldownSec: 0.12,
 } as const;
 
@@ -113,24 +117,28 @@ export function applyImpactDamage(state: DamageState, sample: ImpactSample): num
   const horizG = Math.hypot(longG, latG);
   const impactG = Math.hypot(longG, latG, vertG * 0.35);
 
-  if (impactG <= DAMAGE_THRESHOLDS.wingDamageG) {
+  if (impactG <= DAMAGE_THRESHOLDS.minorImpactG) {
     state.lastImpactG = 0;
     return 0;
   }
 
   state.lastImpactG = impactG;
 
-  // Chassis structural damage from any hard impact
-  const chassisDmg = clamp((impactG - DAMAGE_THRESHOLDS.chassisDamageG) / 90, 0.02, 0.45);
+  // Chassis structural damage from any meaningful impact
+  const chassisDmg = clamp((impactG - DAMAGE_THRESHOLDS.chassisDamageG) / 80, 0.02, 0.45);
   state.chassisHealth = clamp(state.chassisHealth - chassisDmg, 0, 1);
 
   // 1. Front wing (frontal or oblique front impact)
   if (longG > 0 && absLong >= absLat * 0.55) {
     const frontG = Math.max(longG, horizG * 0.85);
     if (frontG > DAMAGE_THRESHOLDS.wingDamageG && !state.frontWingDetached) {
-      const dmg = clamp((frontG - DAMAGE_THRESHOLDS.wingDamageG) / 14, 0.14, 1.0);
+      const dmg = clamp(
+        0.15 + ((frontG - DAMAGE_THRESHOLDS.wingDamageG) / (DAMAGE_THRESHOLDS.wingDetachG - DAMAGE_THRESHOLDS.wingDamageG)) * 0.65,
+        0.15,
+        1.0,
+      );
       state.frontWing = clamp(state.frontWing - dmg, 0, 1);
-      if (frontG > DAMAGE_THRESHOLDS.wingDetachG) {
+      if (frontG >= DAMAGE_THRESHOLDS.wingDetachG) {
         state.frontWing = 0;
         state.frontWingDetached = true;
         state.debrisQueue.push(
@@ -151,9 +159,13 @@ export function applyImpactDamage(state: DamageState, sample: ImpactSample): num
   if (longG < 0 && absLong >= absLat * 0.55) {
     const rearG = Math.max(-longG, horizG * 0.85);
     if (rearG > DAMAGE_THRESHOLDS.wingDamageG && !state.rearWingDetached) {
-      const dmg = clamp((rearG - DAMAGE_THRESHOLDS.wingDamageG) / 14, 0.14, 1.0);
+      const dmg = clamp(
+        0.15 + ((rearG - DAMAGE_THRESHOLDS.wingDamageG) / (DAMAGE_THRESHOLDS.wingDetachG - DAMAGE_THRESHOLDS.wingDamageG)) * 0.65,
+        0.15,
+        1.0,
+      );
       state.rearWing = clamp(state.rearWing - dmg, 0, 1);
-      if (rearG > DAMAGE_THRESHOLDS.wingDetachG) {
+      if (rearG >= DAMAGE_THRESHOLDS.wingDetachG) {
         state.rearWing = 0;
         state.rearWingDetached = true;
         state.debrisQueue.push(
@@ -206,9 +218,13 @@ export function applyImpactDamage(state: DamageState, sample: ImpactSample): num
     if (wWeight <= 0 || state.wheelDetached[i]) continue;
     const cornerG = horizG * wWeight;
     if (cornerG > DAMAGE_THRESHOLDS.wheelDamageG) {
-      const dmg = clamp((cornerG - DAMAGE_THRESHOLDS.wheelDamageG) / 18, 0.14, 1.0);
+      const dmg = clamp(
+        0.15 + ((cornerG - DAMAGE_THRESHOLDS.wheelDamageG) / (DAMAGE_THRESHOLDS.wheelDetachG - DAMAGE_THRESHOLDS.wheelDamageG)) * 0.65,
+        0.15,
+        1.0,
+      );
       state.wheels[i] = clamp(state.wheels[i] - dmg, 0, 1);
-      if (cornerG > DAMAGE_THRESHOLDS.wheelDetachG) {
+      if (cornerG >= DAMAGE_THRESHOLDS.wheelDetachG) {
         state.wheels[i] = 0;
         state.wheelDetached[i] = true;
         const mount = sample.wheelMounts[i];

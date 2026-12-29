@@ -5,6 +5,7 @@ import {
   applyImpactDamage,
   computeDamageAeroModifiers,
   createInitialDamageState,
+  DAMAGE_THRESHOLDS,
 } from '../damage.js';
 import { createDefaultCarInput } from '../types.js';
 import { VehicleController } from '../vehicleController.js';
@@ -35,49 +36,60 @@ function gToDv(g: number): number {
 }
 
 describe('Crash Damage Physics', () => {
-  it('ignores normal driving G-forces below 10 G', () => {
+  it('ignores normal driving G-forces below 7 G and applies minor wear at 8.5 G', () => {
     const state = createInitialDamageState();
-    const hitG = applyImpactDamage(state, makeImpactSample(gToDv(6.5), gToDv(3.0)));
+    expect(DAMAGE_THRESHOLDS.minorImpactG).toBe(7.0);
+    expect(DAMAGE_THRESHOLDS.wingDetachG).toBe(19.0);
+    expect(DAMAGE_THRESHOLDS.wheelDetachG).toBe(22.0);
+
+    const hitG = applyImpactDamage(state, makeImpactSample(gToDv(5.5), gToDv(2.5)));
     expect(hitG).toBe(0);
     expect(state.frontWing).toBe(1);
     expect(state.rearWing).toBe(1);
     expect(state.chassisHealth).toBe(1);
     expect(state.debrisQueue.length).toBe(0);
     expect(state.lastImpactG).toBe(0);
+
+    // Light brush (~8.5 G): minor wing wear (15-30%), no detachment
+    const brushG = applyImpactDamage(state, makeImpactSample(gToDv(8.5)));
+    expect(brushG).toBeGreaterThan(7.0);
+    expect(state.frontWing).toBeLessThan(0.9);
+    expect(state.frontWing).toBeGreaterThan(0.65);
+    expect(state.frontWingDetached).toBe(false);
   });
 
-  it('damages front wing above 10 G and detaches above 22 G frontal impact', () => {
+  it('damages front wing above 7 G and detaches at 19+ G frontal impact', () => {
     const state = createInitialDamageState();
 
-    // Moderate frontal hit (~15 G): damages front wing without detaching
-    const modG = applyImpactDamage(state, makeImpactSample(gToDv(15)));
-    expect(modG).toBeGreaterThan(10);
+    // Moderate frontal hit (~14 G): damages front wing without detaching
+    const modG = applyImpactDamage(state, makeImpactSample(gToDv(14)));
+    expect(modG).toBeGreaterThan(7);
     expect(state.frontWing).toBeLessThan(1);
     expect(state.frontWing).toBeGreaterThan(0);
     expect(state.frontWingDetached).toBe(false);
     expect(state.debrisQueue.length).toBe(0);
 
-    // Severe frontal hit (~25 G): detaches front wing & emits debris
-    const severeG = applyImpactDamage(state, makeImpactSample(gToDv(25)));
-    expect(severeG).toBeGreaterThan(22);
+    // Heavy frontal hit (~20 G): detaches front wing & emits debris
+    const severeG = applyImpactDamage(state, makeImpactSample(gToDv(20)));
+    expect(severeG).toBeGreaterThanOrEqual(19);
     expect(state.frontWing).toBe(0);
     expect(state.frontWingDetached).toBe(true);
     expect(state.debrisQueue.some((d) => d.part === 'frontWing')).toBe(true);
   });
 
-  it('detaches rear wing on hard rear impact (> 22 G)', () => {
+  it('detaches rear wing on hard rear impact (>= 19 G)', () => {
     const state = createInitialDamageState();
-    applyImpactDamage(state, makeImpactSample(-gToDv(24)));
+    applyImpactDamage(state, makeImpactSample(-gToDv(20)));
     expect(state.rearWingDetached).toBe(true);
     expect(state.rearWing).toBe(0);
     expect(state.frontWingDetached).toBe(false);
     expect(state.debrisQueue.some((d) => d.part === 'rearWing')).toBe(true);
   });
 
-  it('detaches affected corner wheel on hard side/corner impact (> 26 G)', () => {
+  it('detaches affected corner wheel on hard side/corner impact (>= 22 G)', () => {
     const state = createInitialDamageState();
     // Hit front-left corner: impulse pushes car right (+X) and back (+Z)
-    applyImpactDamage(state, makeImpactSample(gToDv(15), gToDv(25)));
+    applyImpactDamage(state, makeImpactSample(gToDv(12), gToDv(21)));
     expect(state.wheelDetached[0]).toBe(true); // FL
     expect(state.wheels[0]).toBe(0);
     expect(state.wheelDetached[1]).toBe(false); // FR intact
@@ -158,6 +170,13 @@ describe('VehicleController crash damage integration', () => {
     expect(repaired.damage.wheels).toEqual([1, 1, 1, 1]);
     expect(repaired.damage.chassisHealth).toBe(1);
     expect(repaired.damage.debrisQueue.length).toBe(0);
+
+    // External AI collision applies knockback + wing/wheel detachment cleanly
+    car.applyExternalCollision(21, { x: 0, y: 0, z: -1 }, { x: 0, y: 0, z: 3200 });
+    const extHit = car.getTelemetry();
+    expect(extHit.damage.frontWingDetached).toBe(true);
+    expect(extHit.damage.lastImpactG).toBeCloseTo(21, 0);
+    expect(car.consumeDebrisEvents().some((d) => d.part === 'frontWing')).toBe(true);
 
     world.free();
   });

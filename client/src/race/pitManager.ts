@@ -226,15 +226,22 @@ export class PitManager {
     let ds = Math.abs(proj.s - pitBox.boxS);
     ds = Math.min(ds, len - ds);
 
+    // Check dedicated Pit Lane window (entryS -> boxS -> exitS) on pitSide
     const sideSign = Math.sign(pitBox.lateralOffset) || 1;
-    const onPitSide = proj.lateralOffset * sideSign > proj.sample.roadWidth * 0.32;
+    const onPitSide = proj.lateralOffset * sideSign > proj.sample.roadWidth * 0.36;
+    const inPitWindow = (() => {
+      if (pitBox.entryS <= pitBox.exitS) {
+        return proj.s >= pitBox.entryS && proj.s <= pitBox.exitS;
+      }
+      return proj.s >= pitBox.entryS || proj.s <= pitBox.exitS;
+    })();
     const distToBox = Math.hypot(
       telemetry.position.x - pitBox.boxPos.x,
       telemetry.position.z - pitBox.boxPos.z,
     );
 
     if (this.pitExitCooldown <= 0) {
-      if (onPitSide && ds < 85) {
+      if (onPitSide && inPitWindow) {
         this.phase = 'in_pit_lane';
         if (distToBox < 14 && telemetry.speedKmh < 75) {
           this.beginService(telemetry, pitBox, callbacks);

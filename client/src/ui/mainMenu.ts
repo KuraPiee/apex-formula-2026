@@ -34,6 +34,7 @@ import type { MultiplayerClient, RoomStateSnapshot } from '../net/multiplayerCli
 import { AI_DIFFICULTY_LABELS_TR, type AiDifficulty } from '../race/aiDriver.js';
 import type { ChampionshipManager } from '../race/championshipManager.js';
 import {
+  type PenaltyLogEntry,
   SESSION_MODE_LABELS_TR,
   type SessionMode,
   type StandingEntry,
@@ -400,8 +401,17 @@ export class MainMenu {
     standings: StandingEntry[],
     bestLapSec: number | null,
     totalTimeSec: number,
+    penaltyLog: readonly PenaltyLogEntry[] = [],
   ): void {
     const playerStanding = standings.find((s) => s.isPlayer);
+    const penaltyHtml =
+      penaltyLog.length > 0
+        ? `<div style="margin-top:8px;padding:8px 10px;background:rgba(225,6,0,0.12);border-left:3px solid #e10600;font-size:11px;color:#fecaca;">
+            <b>Komiserler Kurulu Cezaları:</b> ${penaltyLog
+              .map((p) => `Tur ${p.lap}: +${p.seconds}s (${p.reason})`)
+              .join(' • ')}
+          </div>`
+        : '';
     const rows = standings
       .map(
         (s) => `
@@ -426,6 +436,7 @@ export class MainMenu {
           </thead>
           <tbody>${rows}</tbody>
         </table>
+        ${penaltyHtml}
         <div class="finish-actions">
           <button class="pause-btn" id="finish-replay-btn">TEKRAR İZLE (REPLAY)</button>
           <button class="pause-btn primary" id="finish-restart-btn">Yeniden Başlat</button>

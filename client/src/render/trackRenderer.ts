@@ -18,6 +18,32 @@ export interface PitBoxInfo {
   entryS: number;
   exitS: number;
   lateralOffset: number;
+  pitLanePath: Array<{ x: number; z: number }>;
+}
+
+function createSpeed80Texture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.arc(128, 128, 108, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '900 112px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('80', 128, 134);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 interface PitCrewMember {
@@ -524,7 +550,37 @@ export class TrackRenderer {
       }
     }
 
+    // 5. Expand pitSide outer safety barrier across the dedicated Pit Lane window
+    //    so all 40 circuits have a wide, open, physically separated 7.5m Pit Lane!
+    const pitSide = this.circuit.profile.pitSide;
+    const pitArr = pitSide === -1 ? left : right;
+    for (let i = 0; i < n; i++) {
+      const u = this.signedDistFromStart(samples[i].s);
+      const expand = this.getPitWindowExpandFactor(u);
+      if (expand > 0) {
+        pitArr[i] = Math.max(pitArr[i], 9.45 * expand);
+      }
+    }
+
     return { left, right };
+  }
+
+  private signedDistFromStart(s: number): number {
+    const len = this.circuit.lengthMeters;
+    let u = ((s % len) + len) % len;
+    if (u > len * 0.5) u -= len;
+    return u;
+  }
+
+  private getPitWindowExpandFactor(signedU: number): number {
+    const smooth = (t: number): number => {
+      const c = Math.max(0, Math.min(1, t));
+      return c * c * (3 - 2 * c);
+    };
+    if (signedU < -115 || signedU > 145) return 0;
+    if (signedU < -62) return smooth((signedU + 115) / 53);
+    if (signedU <= 82) return 1;
+    return smooth((145 - signedU) / 63);
   }
 
   private getSafeRunoff(index: number, side: -1 | 1): number {
@@ -1301,9 +1357,13 @@ export class TrackRenderer {
     );
 
     const pillarGeo = this.trackGeo(new THREE.BoxGeometry(0.95, gantryH, 1.35));
+    const pitSide = this.circuit.profile.pitSide;
     for (const side of [-1, 1]) {
       const p = new THREE.Mesh(pillarGeo, steelMat);
-      p.position.set(side * halfSpan, gantryH * 0.5, 0);
+      // Anchor pitSide gantry leg directly on the Pit Wall divider so Pit Lane stays 100% open
+      const px = side === pitSide ? side * (s0.roadWidth * 0.5 + 1.12) : side * halfSpan;
+      p.position.set(px, gantryH * 0.5, 0);
+      p.scale.set(side === pitSide ? 0.52 : 1, 1, 1);
       p.castShadow = true;
       frameGroup.add(p);
     }
@@ -1587,8 +1647,8 @@ export class TrackRenderer {
     pitGroup.applyMatrix4(sampleFrameMatrix(origin, right, up, fwd));
     this.group.add(pitGroup);
 
-    // Place sleek pit building just outside the main straight barrier so it stays clear of colliders
-    const baseDist = s0.roadWidth * 0.5 + s0.runoffWidth + 6.5;
+    // Place sleek pit building cleanly behind the 7.5m dedicated Pit Lane & outer safety barrier
+    const baseDist = s0.roadWidth * 0.5 + 10.6;
     const pitLen = 132;
     const pitDepth = 15;
     const garageCount = 10;
@@ -1715,25 +1775,239 @@ export class TrackRenderer {
   }
 
   /**
-   * Builds the visible Pit Lane Box markings, PİT GİRİŞ • 80 / PİT ÇIKIŞ trackside boards,
-   * overhead pit boom light, and an animated 6-person Pit Crew (front/rear jacks + 4 wheel guns).
+   * Builds a REAL, physically separated 7.5 m-wide Pit Lane on ALL 40 circuits:
+   * dedicated asphalt ribbon, Pit Wall divider (with open entry/exit aprons & Rapier collider),
+   * painted 80 speed-limit markings, entry/exit bollards, Pit Box target pad, and animated
+   * 6-person Pit Crew.
    */
   private buildPitBoxAndCrew(): void {
     const side = this.circuit.profile.pitSide;
     const len = this.circuit.lengthMeters;
-    const boxS = Math.min(68, len * 0.08);
-    const entryS = Math.max(8, boxS - 48);
-    const exitS = Math.min(len * 0.25, boxS + 58);
+    const entryU = -115;
+    const wallStartU = -60;
+    const wallEndU = 80;
+    const exitU = 145;
+    const boxU = 24;
 
+    const entryS = (len + entryU) % len;
+    const boxS = (boxU + len) % len;
+    const exitS = exitU % len;
+
+    // 1. Dedicated Pit Lane Asphalt Ribbon (7.5 m wide) + white guide edges + yellow center lane line
+    const segCount = 64;
+    const laneVerts = new Float32Array((segCount + 1) * 2 * 3);
+    const laneUvs = new Float32Array((segCount + 1) * 2 * 2);
+    const laneIdx: number[] = [];
+    const pitLanePath: Array<{ x: number; z: number }> = [];
+
+    const edgeVerts = new Float32Array((segCount + 1) * 2 * 3);
+    const dashGeo = this.trackGeo(new THREE.PlaneGeometry(0.18, 3.2));
+    dashGeo.rotateX(-Math.PI * 0.5);
+    const dashMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#f59e0b' }));
+    const dashMatrices: THREE.Matrix4[] = [];
+
+    for (let i = 0; i <= segCount; i++) {
+      const frac = i / segCount;
+      const u = entryU + frac * (exitU - entryU);
+      const sPos = (u + len) % len;
+      const sp = sampleCircuitAtDistance(this.circuit, sPos);
+      const hw = sp.roadWidth * 0.5;
+      const expand = this.getPitWindowExpandFactor(u);
+
+      const innerLat = side * (hw + 1.4 * expand);
+      const outerLat = side * (hw + Math.max(1.8, 8.9 * expand));
+      const midLat = (innerLat + outerLat) * 0.5;
+
+      const ix = sp.pos.x + sp.right.x * innerLat + sp.up.x * 0.016;
+      const iy = sp.pos.y + sp.right.y * innerLat + sp.up.y * 0.016;
+      const iz = sp.pos.z + sp.right.z * innerLat + sp.up.z * 0.016;
+
+      const ox = sp.pos.x + sp.right.x * outerLat + sp.up.x * 0.016;
+      const oy = sp.pos.y + sp.right.y * outerLat + sp.up.y * 0.016;
+      const oz = sp.pos.z + sp.right.z * outerLat + sp.up.z * 0.016;
+
+      const vb = i * 6;
+      const uvb = i * 4;
+      if (side === 1) {
+        laneVerts[vb] = ix; laneVerts[vb + 1] = iy; laneVerts[vb + 2] = iz;
+        laneVerts[vb + 3] = ox; laneVerts[vb + 4] = oy; laneVerts[vb + 5] = oz;
+      } else {
+        laneVerts[vb] = ox; laneVerts[vb + 1] = oy; laneVerts[vb + 2] = oz;
+        laneVerts[vb + 3] = ix; laneVerts[vb + 4] = iy; laneVerts[vb + 5] = iz;
+      }
+      laneUvs[uvb] = 0; laneUvs[uvb + 1] = u / 11.0;
+      laneUvs[uvb + 2] = 1; laneUvs[uvb + 3] = u / 11.0;
+
+      edgeVerts[vb] = ix; edgeVerts[vb + 1] = iy + 0.008; edgeVerts[vb + 2] = iz;
+      edgeVerts[vb + 3] = ox; edgeVerts[vb + 4] = oy + 0.008; edgeVerts[vb + 5] = oz;
+
+      if (i % 2 === 0) {
+        pitLanePath.push({
+          x: sp.pos.x + sp.right.x * midLat,
+          z: sp.pos.z + sp.right.z * midLat,
+        });
+      }
+
+      if (i % 2 === 0 && u > -70 && u < 90) {
+        const yaw = Math.atan2(-sp.tangent.x, -sp.tangent.z);
+        this.dummy.position.set(
+          sp.pos.x + sp.right.x * midLat,
+          sp.pos.y + 0.025,
+          sp.pos.z + sp.right.z * midLat,
+        );
+        this.dummy.rotation.set(0, yaw, 0);
+        this.dummy.scale.setScalar(1);
+        this.dummy.updateMatrix();
+        dashMatrices.push(this.dummy.matrix.clone());
+      }
+
+      if (i < segCount) {
+        const i0 = i * 2;
+        const i1 = i * 2 + 1;
+        const i2 = (i + 1) * 2;
+        const i3 = (i + 1) * 2 + 1;
+        laneIdx.push(i0, i1, i2, i1, i3, i2);
+      }
+    }
+
+    const pitAsphaltGeo = this.trackGeo(new THREE.BufferGeometry());
+    pitAsphaltGeo.setAttribute('position', new THREE.BufferAttribute(laneVerts, 3));
+    pitAsphaltGeo.setAttribute('uv', new THREE.BufferAttribute(laneUvs, 2));
+    pitAsphaltGeo.setIndex(laneIdx);
+    pitAsphaltGeo.computeVertexNormals();
+    const pitAsphaltMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.textures.asphaltMap,
+        color: '#8f98a6',
+        roughness: 0.78,
+        metalness: 0.08,
+      }),
+    );
+    const pitAsphalt = new THREE.Mesh(pitAsphaltGeo, pitAsphaltMat);
+    pitAsphalt.receiveShadow = true;
+    this.group.add(pitAsphalt);
+
+    if (dashMatrices.length > 0) {
+      const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashMatrices.length);
+      for (let i = 0; i < dashMatrices.length; i++) dashes.setMatrixAt(i, dashMatrices[i]);
+      this.group.add(dashes);
+    }
+
+    // 2. Concrete Pit Wall Divider (u = -60..+80 ONLY, keeping Entry & Exit wide open!)
+    const wallSegs = 28;
+    const wVerts = new Float32Array((wallSegs + 1) * 4 * 3);
+    const wIdx: number[] = [];
+    const wUvs = new Float32Array((wallSegs + 1) * 4 * 2);
+    const visVerts: number[] = [];
+    const visUvs: number[] = [];
+    const visIdx: number[] = [];
+
+    const wallInnerOffset = 0.85;
+    const wallThick = 0.55;
+    const wallH = 1.05;
+    for (let i = 0; i <= wallSegs; i++) {
+      const u = wallStartU + (i / wallSegs) * (wallEndU - wallStartU);
+      const sp = sampleCircuitAtDistance(this.circuit, (u + len) % len);
+      const hw = sp.roadWidth * 0.5;
+      const latIn = side * (hw + wallInnerOffset);
+      const latOut = side * (hw + wallInnerOffset + wallThick);
+
+      const ix = sp.pos.x + sp.right.x * latIn;
+      const iz = sp.pos.z + sp.right.z * latIn;
+      const ox = sp.pos.x + sp.right.x * latOut;
+      const oz = sp.pos.z + sp.right.z * latOut;
+      const yB = sp.pos.y - 0.3;
+      const yT = sp.pos.y + wallH;
+
+      const vb = i * 12;
+      wVerts[vb] = ix; wVerts[vb + 1] = yB; wVerts[vb + 2] = iz;
+      wVerts[vb + 3] = ix; wVerts[vb + 4] = yT; wVerts[vb + 5] = iz;
+      wVerts[vb + 6] = ox; wVerts[vb + 7] = yT; wVerts[vb + 8] = oz;
+      wVerts[vb + 9] = ox; wVerts[vb + 10] = yB; wVerts[vb + 11] = oz;
+      void wUvs;
+
+      visVerts.push(ix, sp.pos.y, iz, ix, yT, iz);
+      const uTex = side === 1 ? -u / 14.0 : u / 14.0;
+      visUvs.push(uTex, 0, uTex, 1);
+
+      if (i < wallSegs) {
+        const a = i * 4;
+        const b = (i + 1) * 4;
+        wIdx.push(a, a + 1, b, a + 1, b + 1, b);
+        wIdx.push(a + 1, a + 2, b + 1, a + 2, b + 2, b + 1);
+        wIdx.push(a + 2, a + 3, b + 2, a + 3, b + 3, b + 2);
+
+        const vi = i * 2;
+        if (side === 1) {
+          visIdx.push(vi, vi + 1, vi + 2, vi + 1, vi + 3, vi + 2);
+        } else {
+          visIdx.push(vi, vi + 2, vi + 1, vi + 1, vi + 2, vi + 3);
+        }
+      }
+    }
+
+    const pitWallTex = this.trackTex(
+      createTextBannerTexture('APEX PIT WALL', '80 KM/S  •  PİT ŞERİDİ', '#11161f', '#f59e0b', '#f8fafc', 512, 128),
+    );
+    const pitWallVisMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: pitWallTex,
+        roughness: 0.55,
+        metalness: 0.25,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const pwVisGeo = this.trackGeo(new THREE.BufferGeometry());
+    pwVisGeo.setAttribute('position', new THREE.Float32BufferAttribute(visVerts, 3));
+    pwVisGeo.setAttribute('uv', new THREE.Float32BufferAttribute(visUvs, 2));
+    pwVisGeo.setIndex(visIdx);
+    pwVisGeo.computeVertexNormals();
+    this.group.add(new THREE.Mesh(pwVisGeo, pitWallVisMat));
+
+    // Solid thick box-section top/outer visual cap
+    const pwSolidGeo = this.trackGeo(new THREE.BufferGeometry());
+    pwSolidGeo.setAttribute('position', new THREE.BufferAttribute(wVerts, 3));
+    pwSolidGeo.setIndex(wIdx);
+    pwSolidGeo.computeVertexNormals();
+    const pwConcreteMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.85, metalness: 0.12 }),
+    );
+    this.group.add(new THREE.Mesh(pwSolidGeo, pwConcreteMat));
+
+    // Rapier static wall collider ONLY along the middle Pit Wall divider
+    this.createStaticTrimesh(wVerts, new Uint32Array(wIdx), 0.25, 0.12);
+
+    // 3. Painted '80' asphalt speed-limit markings & Entry/Exit bollards
+    const s80Tex = this.trackTex(createSpeed80Texture());
+    const s80Geo = this.trackGeo(new THREE.PlaneGeometry(3.2, 3.2));
+    s80Geo.rotateX(-Math.PI * 0.5);
+    const s80Mat = this.trackMat(
+      new THREE.MeshBasicMaterial({ map: s80Tex, transparent: true, opacity: 0.94 }),
+    );
+    for (const uMark of [-72, -16]) {
+      const sp = sampleCircuitAtDistance(this.circuit, (uMark + len) % len);
+      const expand = this.getPitWindowExpandFactor(uMark);
+      const lat = side * (sp.roadWidth * 0.5 + (1.4 + 8.9) * 0.5 * expand);
+      const mesh = new THREE.Mesh(s80Geo, s80Mat);
+      mesh.position.set(sp.pos.x + sp.right.x * lat, sp.pos.y + 0.028, sp.pos.z + sp.right.z * lat);
+      mesh.rotation.y = Math.atan2(-sp.tangent.x, -sp.tangent.z);
+      this.group.add(mesh);
+    }
+
+    const bollardGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 0.85, 8));
+    const bollardMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#f97316' }));
+    for (const uBol of [-102, -88, -74, 92, 108, 124]) {
+      const sp = sampleCircuitAtDistance(this.circuit, (uBol + len) % len);
+      const lat = side * (sp.roadWidth * 0.5 + 0.95);
+      const bol = new THREE.Mesh(bollardGeo, bollardMat);
+      bol.position.set(sp.pos.x + sp.right.x * lat, sp.pos.y + 0.42, sp.pos.z + sp.right.z * lat);
+      this.group.add(bol);
+    }
+
+    // 4. Pit Box dead-center inside the dedicated 7.5 m-wide Pit Lane
     const sBox = sampleCircuitAtDistance(this.circuit, boxS);
-    const boxIdx = Math.floor((boxS / len) * this.circuit.samples.length) % this.circuit.samples.length;
-    const safeRun = this.getSafeRunoff(boxIdx, side);
     const hw = sBox.roadWidth * 0.5;
-    // Place cleanly on pitSide shoulder inside the barrier wall if room exists, else edge of straight
-    const lateralOffset =
-      safeRun >= 4.2
-        ? side * (hw + Math.min(safeRun - 1.9, 2.35))
-        : side * Math.max(2.0, hw - 2.0);
+    const lateralOffset = side * (hw + 5.15);
 
     const origin = new THREE.Vector3(
       sBox.pos.x + sBox.right.x * lateralOffset,
@@ -1752,6 +2026,7 @@ export class TrackRenderer {
       entryS,
       exitS,
       lateralOffset,
+      pitLanePath,
     };
 
     const boxGroup = new THREE.Group();
@@ -1948,6 +2223,7 @@ export class TrackRenderer {
     return {
       ...this.pitBoxInfo,
       boxPos: { ...this.pitBoxInfo.boxPos },
+      pitLanePath: this.pitBoxInfo.pitLanePath.map((p) => ({ x: p.x, z: p.z })),
     };
   }
 

@@ -26,7 +26,14 @@ export interface SectorTiming {
 export interface StewardNotice {
   text: string;
   isPenalty: boolean;
+  isBlackWhiteFlag?: boolean;
   timer: number;
+}
+
+export interface PenaltyLogEntry {
+  reason: string;
+  seconds: number;
+  lap: number;
 }
 
 export interface StandingEntry {
@@ -72,9 +79,11 @@ export interface RaceSnapshot {
   // FIA Stewards & Penalty state
   trackLimitWarnings: number;
   totalPenaltySec: number;
+  penaltyLog: PenaltyLogEntry[];
+  lapInvalid: boolean;
   jumpStartWarning: boolean;
   stewardNotice: StewardNotice | null;
-  newCompletedLap: { lapTimeSec: number; penaltiesSec: number } | null;
+  newCompletedLap: { lapTimeSec: number; penaltiesSec: number; valid: boolean } | null;
 }
 
 export function formatLapTime(seconds: number | null): string {
@@ -129,13 +138,17 @@ export class RaceManager {
   // FIA Stewards & Penalties
   private trackLimitWarnings = 0;
   private totalPenaltySec = 0;
+  private penaltyLog: PenaltyLogEntry[] = [];
+  private lapInvalid = false;
   private offTrackAccumSec = 0;
   private trackLimitCooldown = 0;
   private cornerCutCooldown = 0;
   private collisionCooldown = 0;
+  private pitSpeedCooldown = 0;
+  private scInfringeCooldown = 0;
   private jumpStartWarning = false;
   private stewardNotice: StewardNotice | null = null;
-  private pendingCompletedLap: { lapTimeSec: number; penaltiesSec: number } | null = null;
+  private pendingCompletedLap: { lapTimeSec: number; penaltiesSec: number; valid: boolean } | null = null;
 
   private lastSnapshot: RaceSnapshot | null = null;
 
@@ -183,10 +196,14 @@ export class RaceManager {
     // Reset Stewards & Penalties
     this.trackLimitWarnings = 0;
     this.totalPenaltySec = 0;
+    this.penaltyLog = [];
+    this.lapInvalid = false;
     this.offTrackAccumSec = 0;
     this.trackLimitCooldown = 0;
     this.cornerCutCooldown = 0;
     this.collisionCooldown = 0;
+    this.pitSpeedCooldown = 0;
+    this.scInfringeCooldown = 0;
     this.jumpStartWarning = false;
     this.stewardNotice = null;
     this.pendingCompletedLap = null;
@@ -229,20 +246,45 @@ export class RaceManager {
     this.jumpStartWarning = this.phase === 'countdown' && active;
   }
 
-  public consumeCompletedLap(): { lapTimeSec: number; penaltiesSec: number } | null {
+  public consumeCompletedLap(): { lapTimeSec: number; penaltiesSec: number; valid: boolean } | null {
     const out = this.pendingCompletedLap;
     this.pendingCompletedLap = null;
     return out;
   }
 
-  private pushStewardNotice(text: string, isPenalty: boolean): void {
-    this.stewardNotice = { text, isPenalty, timer: 3.5 };
+  public getPenaltyLog(): readonly PenaltyLogEntry[] {
+    return this.penaltyLog;
+  }
+
+  public notifyCollision(impactG: number): void {
+    if (this.collisionCooldown > 0) return;
+    if (impactG < 3) return;
+    this.collisionCooldown = 4.0;
+    if (impactG < 6.5) {
+      this.pushStewardNotice('UYARI: TEMAS / DİKKATLİ SÜRÜŞ', false);
+    } else if (impactG <= 18) {
+      this.addPenalty(5, 'Çarpışma', 'KOMİSERLER KURULU: +5 SN CEZA — ÇARPIŞMA');
+    } else {
+      this.addPenalty(10, 'Ağır Çarpışma', 'KOMİSERLER KURULU: +10 SN AĞIR ÇARPIŞMA CEZASI');
+    }
+  }
+
+  private addPenalty(seconds: number, reason: string, bannerText: string): void {
+    this.totalPenaltySec += seconds;
+    this.penaltyLog.push({ reason, seconds, lap: this.currentLap });
+    this.pushStewardNotice(bannerText, true);
+  }
+
+  private pushStewardNotice(text: string, isPenalty: boolean, isBlackWhiteFlag = false): void {
+    this.stewardNotice = { text, isPenalty, isBlackWhiteFlag, timer: 3.8 };
   }
 
   public update(
     dt: number,
     telemetry: CarTelemetry,
     aiSnapshots: readonly AiStandingSnapshot[],
+    inPitLane = false,
+    safetyCarActive = false,
   ): RaceSnapshot {
     if (!this.circuit) {
       return this.buildSnapshot(aiSnapshots);
@@ -256,6 +298,8 @@ export class RaceManager {
     if (this.trackLimitCooldown > 0) this.trackLimitCooldown -= dt;
     if (this.cornerCutCooldown > 0) this.cornerCutCooldown -= dt;
     if (this.collisionCooldown > 0) this.collisionCooldown -= dt;
+    if (this.pitSpeedCooldown > 0) this.pitSpeedCooldown -= dt;
+    if (this.scInfringeCooldown > 0) this.scInfringeCooldown -= dt;
 
     // 1. Update start lights sequence
     if (this.phase === 'countdown') {
@@ -293,52 +337,58 @@ export class RaceManager {
     const dotFwd = fx * proj.sample.tangent.x + fz * proj.sample.tangent.z;
     this.wrongWay = telemetry.speedMs > 4.5 && dotFwd < -0.35;
 
-    // 3. FIA Stewards & Penalty Checks while racing
+    // 3. FIA Stewards & Escalating Penalty Checks while racing
     if ((this.phase === 'lights_out' || this.phase === 'racing') && dt > 0) {
-      // Corner cutting (deep off-track at high speed)
-      if (absLat > halfRoad + 2.8 && telemetry.speedKmh > 90 && this.cornerCutCooldown <= 0) {
-        this.totalPenaltySec += 5;
-        this.cornerCutCooldown = 5.0;
-        this.trackLimitCooldown = 3.5;
-        this.pushStewardNotice('KOMİSERLER KURULU: +5 SN CEZA — VİRAJ KESME', true);
-      } else if (this.offTrack && telemetry.speedKmh > 35) {
-        // Track Limits warnings (3 warnings -> +5s penalty on 4th+)
-        this.offTrackAccumSec += dt;
-        if (this.offTrackAccumSec >= 0.35 && this.trackLimitCooldown <= 0) {
-          this.trackLimitCooldown = 3.5;
-          this.offTrackAccumSec = 0;
-          this.trackLimitWarnings += 1;
-          if (this.trackLimitWarnings <= 2) {
-            this.pushStewardNotice(`PİST LİMİTİ UYARISI ${this.trackLimitWarnings}/3`, false);
-          } else if (this.trackLimitWarnings === 3) {
-            this.pushStewardNotice('PİST LİMİTİ UYARISI 3/3 — SON UYARI', false);
-          } else {
-            this.totalPenaltySec += 5;
-            this.pushStewardNotice('KOMİSERLER KURULU: +5 SN CEZA — PİST LİMİTİ', true);
-          }
-        }
-      } else {
-        this.offTrackAccumSec = 0;
+      // Pit Lane Speeding (> 84 km/h in pit lane)
+      if (inPitLane && telemetry.speedKmh > 84 && this.pitSpeedCooldown <= 0) {
+        this.pitSpeedCooldown = 6.0;
+        this.addPenalty(5, 'Pit Hız Limiti', 'KOMİSERLER KURULU: +5 SN PİT HIZ LİMİTİ CEZASI');
       }
 
-      // Collision Penalty with AI cars (hard impact within 2.2m at relative speed > 10 m/s)
-      if (this.collisionCooldown <= 0 && aiSnapshots.length > 0 && telemetry.speedMs > 5) {
-        for (let i = 0; i < aiSnapshots.length; i++) {
-          const ai = aiSnapshots[i];
-          const dx = telemetry.position.x - ai.position.x;
-          const dz = telemetry.position.z - ai.position.z;
-          const distSq = dx * dx + dz * dz;
-          if (distSq < 2.2 * 2.2) {
-            const aiSpeedMs = ai.speedKmh / 3.6;
-            const relSpeed = Math.abs(telemetry.speedMs - aiSpeedMs);
-            if (relSpeed > 10 || telemetry.damage.lastImpactG > 7) {
-              this.totalPenaltySec += 5;
-              this.collisionCooldown = 5.0;
-              this.pushStewardNotice('KOMİSERLER KURULU: +5 SN CEZA — ÇARPIŞMA', true);
-              break;
+      // Safety Car Infringement (> 165 km/h during active SC)
+      if (safetyCarActive && telemetry.speedKmh > 165 && this.scInfringeCooldown <= 0) {
+        this.scInfringeCooldown = 6.0;
+        this.addPenalty(10, 'Güvenlik Aracı İhlali', 'KOMİSERLER KURULU: +10 SN GÜVENLİK ARACI İHLALİ');
+      }
+
+      // Only apply track limits / corner cuts when NOT legitimately driving inside the pit lane!
+      if (!inPitLane) {
+        // Corner cutting (deep off-track at high speed)
+        if (absLat > halfRoad + 2.8 && telemetry.speedKmh > 90 && this.cornerCutCooldown <= 0) {
+          if (this.mode === 'qualifying') this.lapInvalid = true;
+          this.cornerCutCooldown = 5.0;
+          this.trackLimitCooldown = 3.5;
+          if (absLat > halfRoad + 4.8 && telemetry.speedKmh > 140) {
+            this.addPenalty(10, 'Ağır Viraj Kesme', 'KOMİSERLER KURULU: +10 SN AĞIR VİRAJ KESME CEZASI');
+          } else {
+            this.addPenalty(5, 'Viraj Kesme', 'KOMİSERLER KURULU: +5 SN CEZA — VİRAJ KESME');
+          }
+        } else if (this.offTrack && telemetry.speedKmh > 35) {
+          if (this.mode === 'qualifying' && !this.lapInvalid) {
+            this.lapInvalid = true;
+            this.pushStewardNotice('TUR GEÇERSİZ — PİST DIŞI', false);
+          }
+          // Escalating Track Limits: 1/3 -> 2/3 -> 3/3 B&W Flag -> 4th: +5s -> 5th+: +10s
+          this.offTrackAccumSec += dt;
+          if (this.offTrackAccumSec >= 0.35 && this.trackLimitCooldown <= 0) {
+            this.trackLimitCooldown = 3.5;
+            this.offTrackAccumSec = 0;
+            this.trackLimitWarnings += 1;
+            if (this.trackLimitWarnings <= 2) {
+              this.pushStewardNotice(`PİST LİMİTİ UYARISI ${this.trackLimitWarnings}/3`, false);
+            } else if (this.trackLimitWarnings === 3) {
+              this.pushStewardNotice('SİYAH-BEYAZ BAYRAK — SON UYARI (3/3)', false, true);
+            } else if (this.trackLimitWarnings === 4) {
+              this.addPenalty(5, 'Pist Limiti', 'KOMİSERLER KURULU: +5 SN CEZA — PİST LİMİTİ');
+            } else {
+              this.addPenalty(10, 'Tekrarlayan Pist Limiti', 'KOMİSERLER KURULU: +10 SN CEZA — PİST LİMİTİ');
             }
           }
+        } else {
+          this.offTrackAccumSec = 0;
         }
+      } else {
+        this.offTrack = false;
       }
     }
 
@@ -379,14 +429,16 @@ export class RaceManager {
           }
 
           const lapTime = this.currentLapTimeSec;
+          const isValid = !(this.mode === 'qualifying' && this.lapInvalid);
           if (lapTime > 12) {
             this.lastLapTimeSec = lapTime;
-            if (this.bestLapTimeSec === null || lapTime < this.bestLapTimeSec) {
+            if (isValid && (this.bestLapTimeSec === null || lapTime < this.bestLapTimeSec)) {
               this.bestLapTimeSec = lapTime;
             }
             this.pendingCompletedLap = {
               lapTimeSec: lapTime,
               penaltiesSec: this.totalPenaltySec,
+              valid: isValid,
             };
           }
 
@@ -394,6 +446,7 @@ export class RaceManager {
           this.currentLapTimeSec = 0;
           this.sectorStartTimeSec = 0;
           this.currentSector = 1;
+          this.lapInvalid = false;
           this.sectors = { s1: null, s2: null, s3: null };
 
           if (this.mode === 'race' && this.currentLap > this.totalLaps) {
@@ -535,6 +588,8 @@ export class RaceManager {
       playerTeamColor: playerEntry.teamColor,
       trackLimitWarnings: this.trackLimitWarnings,
       totalPenaltySec: this.totalPenaltySec,
+      penaltyLog: this.penaltyLog.slice(),
+      lapInvalid: this.lapInvalid,
       jumpStartWarning: this.jumpStartWarning,
       stewardNotice: this.stewardNotice ? { ...this.stewardNotice } : null,
       newCompletedLap: this.pendingCompletedLap ? { ...this.pendingCompletedLap } : null,

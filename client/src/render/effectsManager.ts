@@ -417,6 +417,30 @@ export class EffectsManager {
       }
     }
 
+    // 2b. Continuous scraping sparks from any detached wheel corner!
+    if (telemetry.speedKmh > 12 && telemetry.damage?.wheelDetached) {
+      for (let i = 0; i < 4; i++) {
+        if (!telemetry.damage.wheelDetached[i]) continue;
+        const w = telemetry.wheels[i];
+        const sx = w.contactPoint.x || telemetry.position.x;
+        const sy = Math.max(this.lastKnownGroundY + 0.05, (w.contactPoint.y || telemetry.position.y - 0.35));
+        const sz = w.contactPoint.z || telemetry.position.z;
+        for (let k = 0; k < 3; k++) {
+          const p = this.sparkParticles[this.sparkCursor % this.maxSparks];
+          this.sparkCursor++;
+          p.x = sx + (Math.random() - 0.5) * 0.22;
+          p.y = sy;
+          p.z = sz + (Math.random() - 0.5) * 0.22;
+          p.vx = -telemetry.velocity.x * (0.25 + Math.random() * 0.2) + (Math.random() - 0.5) * 4.8;
+          p.vy = 1.6 + Math.random() * 3.2;
+          p.vz = -telemetry.velocity.z * (0.25 + Math.random() * 0.2) + (Math.random() - 0.5) * 4.8;
+          p.life = 0.26 + Math.random() * 0.2;
+          p.maxLife = p.life;
+          p.scale = 1.25;
+        }
+      }
+    }
+
     // 3. Update wispy camera-facing smoke sprites with smooth fade-in / fade-out
     for (let i = 0; i < this.smokeParticles.length; i++) {
       const p = this.smokeParticles[i];

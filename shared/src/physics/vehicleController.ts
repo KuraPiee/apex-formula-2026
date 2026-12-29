@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { CAR_SPEC_2026, type CarSpec2026 } from '../data/carSpec2026.js';
+import { CAR_SPEC_2026, FIXED_PHYSICS_DT, type CarSpec2026 } from '../data/carSpec2026.js';
 import {
   clamp,
   quatFromYaw,
@@ -266,6 +266,52 @@ export class VehicleController {
     this.damageState.debrisQueue.length = 0;
     this.lastTelemetry.damage.debrisQueue = [];
     return out;
+  }
+
+  /**
+   * Applies realistic external collision damage & optional physical knockback impulse
+   * (e.g. player colliding with an AI car or remote multiplayer car).
+   *
+   * @param impactG Impact magnitude in G-forces (>= 7 G causes wear, >= 19 G wing detach, >= 22 G wheel detach)
+   * @param localHitDir Local direction from car center toward the impact point (-Z front, +Z rear, -X left, +X right)
+   * @param impulseWorld Optional world-space knockback impulse applied directly to the rigid body
+   */
+  public applyExternalCollision(impactG: number, localHitDir: Vec3, impulseWorld?: Vec3): void {
+    const dirLen = vLen(localHitDir);
+    const dir = dirLen > 1e-4 ? vScale(localHitDir, 1 / dirLen) : { x: 0, y: 0, z: -1 };
+    const pos = this.body.translation();
+    const rot = this.body.rotation();
+    const linVel = this.body.linvel();
+    const dvMag = Math.max(0, impactG) * this.spec.gravity * FIXED_PHYSICS_DT;
+
+    // Velocity delta pushes the car opposite to the hit direction
+    const deltaVelLocal = vScale(dir, -dvMag);
+    const deltaVelWorld = rotateVecByQuat(deltaVelLocal, rot);
+
+    const appliedG = applyImpactDamage(this.damageState, {
+      deltaVelLocal,
+      deltaVelWorld,
+      gravity: this.spec.gravity,
+      dt: FIXED_PHYSICS_DT,
+      carPos: { x: pos.x, y: pos.y, z: pos.z },
+      carRot: { x: rot.x, y: rot.y, z: rot.z, w: rot.w },
+      carVel: { x: linVel.x, y: linVel.y, z: linVel.z },
+      wheelMounts: [
+        this.spec.wheels[0].mount,
+        this.spec.wheels[1].mount,
+        this.spec.wheels[2].mount,
+        this.spec.wheels[3].mount,
+      ],
+    });
+
+    if (impulseWorld) {
+      this.body.applyImpulse(impulseWorld, true);
+    }
+
+    if (appliedG > DAMAGE_THRESHOLDS.minorImpactG) {
+      this.impactCooldownSec = DAMAGE_THRESHOLDS.impactCooldownSec;
+    }
+    this.lastTelemetry.damage = cloneDamageState(this.damageState);
   }
 
   public reset(position: Vec3, yawRad = 0): void {
@@ -553,22 +599,29 @@ export class VehicleController {
       let tcActive = false;
 
       if (this.damageState.wheelDetached[i]) {
-        // Detached wheel: disable suspension/tire grip and apply asymmetric stub drag/pull
+        // Detached wheel: lower broken corner ride height, disable tire grip,
+        // and apply realistic scraping spark drag + directional pull toward the broken side
         wState.angularVelocity = 0;
         if (sample.hit) {
-          const stubClearance = this.spec.suspension.restLength + 0.04;
+          const stubClearance = Math.max(0.2, this.spec.suspension.restLength - 0.08);
           if (sample.length < stubClearance) {
             const scrapeDepth = clamp((stubClearance - sample.length) / 0.14, 0, 1);
-            const scrapeNormalN = scrapeDepth * 2600;
+            const scrapeNormalN = scrapeDepth * 2200;
             this.body.addForceAtPoint(vScale(n, scrapeNormalN), sample.mountWorld, true);
 
-            // Scraping spark drag pulls strongly toward the missing wheel side
+            // Off-center scraping drag + subtle lateral scrub pulls car toward the broken corner
             const rContact = vSub(sample.contactPoint, pos);
             const pointVel = vAdd(linVel, vCross(angVel, rContact));
             const vLong = vDot(pointVel, chassisForward);
-            const scrapeDragN = clamp(-vLong * 180, -3200, 3200);
+            const scrapeDragN = clamp(-vLong * 280, -4800, 4800);
             const dragWorld = vScale(chassisForward, scrapeDragN);
-            this.body.addForceAtPoint(dragWorld, sample.mountWorld, true);
+            const pullSign = wSpec.isLeft ? -1 : 1;
+            const pullLatN = Math.min(Math.abs(vLong) * 32, 1100) * pullSign;
+            this.body.addForceAtPoint(
+              vAdd(dragWorld, vScale(chassisRight, pullLatN)),
+              sample.mountWorld,
+              true,
+            );
             longForceN = scrapeDragN;
           }
         }

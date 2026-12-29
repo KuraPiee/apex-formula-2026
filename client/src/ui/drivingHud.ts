@@ -18,6 +18,7 @@ import {
 } from '../race/raceManager.js';
 import type { SafetyCarSnapshot } from '../race/safetyCarManager.js';
 import type { GraphicsQuality } from '../render/sceneManager.js';
+import type { PitBoxInfo } from '../render/trackRenderer.js';
 
 export interface DrivingHudCallbacks {
   onSelectTeam: (team: TeamSpec) => void;
@@ -85,7 +86,10 @@ export class DrivingHud {
   private readonly callbacks: DrivingHudCallbacks;
 
   private circuit: BuiltCircuit | null = null;
+  private pitBoxInfo: PitBoxInfo | null = null;
   private minimapCanvas!: HTMLCanvasElement;
+  private impactFlashEl!: HTMLElement;
+  private impactFlashTimer: number | null = null;
   private minimapCtx!: CanvasRenderingContext2D;
 
   private fpsEl!: HTMLElement;
@@ -185,6 +189,19 @@ export class DrivingHud {
     this.circuit = circuit;
   }
 
+  public setPitBoxInfo(info: PitBoxInfo | null): void {
+    this.pitBoxInfo = info;
+  }
+
+  public triggerImpactFlash(): void {
+    this.impactFlashEl.classList.add('active');
+    if (this.impactFlashTimer !== null) window.clearTimeout(this.impactFlashTimer);
+    this.impactFlashTimer = window.setTimeout(() => {
+      this.impactFlashEl.classList.remove('active');
+      this.impactFlashTimer = null;
+    }, 180);
+  }
+
   public syncTeam(_team: TeamSpec): void {
     // Timing tower & minimap reflect active team color directly from RaceSnapshot
   }
@@ -230,6 +247,9 @@ export class DrivingHud {
     }
 
     this.root.innerHTML = `
+      <!-- Impact Red Vignette Flash -->
+      <div class="impact-flash" id="hud-impact-flash"></div>
+
       <!-- Discreet Top-Right Micro Corner -->
       <div class="hud-micro-corner">
         <span class="hud-fps-micro" id="hud-fps">60 FPS</span>
@@ -411,6 +431,7 @@ export class DrivingHud {
     // Bind refs
     this.minimapCanvas = this.root.querySelector('#hud-minimap-canvas')!;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
+    this.impactFlashEl = this.root.querySelector('#hud-impact-flash')!;
     this.fpsEl = this.root.querySelector('#hud-fps')!;
 
     this.gantryEl = this.root.querySelector('#hud-start-gantry')!;
@@ -759,7 +780,11 @@ export class DrivingHud {
       alerts.push(`<div class="alert-banner steward-warning"><span>ERKEN GAZ — STARTI BEKLE!</span></div>`);
     }
     if (race.stewardNotice) {
-      const cls = race.stewardNotice.isPenalty ? 'steward-penalty' : 'steward-warning';
+      const cls = race.stewardNotice.isBlackWhiteFlag
+        ? 'bw-flag'
+        : race.stewardNotice.isPenalty
+          ? 'steward-penalty'
+          : 'steward-warning';
       alerts.push(`<div class="alert-banner ${cls}"><span>${race.stewardNotice.text}</span></div>`);
     } else if (race.wrongWay) {
       alerts.push(`<div class="alert-banner wrong-way"><span>TERS YÖN</span></div>`);
@@ -785,7 +810,8 @@ export class DrivingHud {
     this.modeEl.textContent = SESSION_MODE_LABELS_TR[race.mode];
     this.lapEl.textContent =
       race.mode === 'race' ? `TUR ${race.currentLap}/${race.totalLaps}` : `TUR ${race.currentLap}`;
-    this.curLapEl.textContent = formatLapTime(race.currentLapTimeSec);
+    this.curLapEl.textContent = race.lapInvalid ? `${formatLapTime(race.currentLapTimeSec)} (GEÇERSİZ)` : formatLapTime(race.currentLapTimeSec);
+    this.curLapEl.className = race.lapInvalid ? 'tower-time-val invalid' : 'tower-time-val';
     this.bestLapEl.textContent = formatLapTime(race.bestLapTimeSec);
 
     // 3 Horizontal Sector Bars
@@ -897,6 +923,25 @@ export class DrivingHud {
         ctx.stroke();
       }
       ctx.lineCap = 'butt';
+    }
+
+    // Draw dedicated parallel Pit Lane + yellow Pit Box marker
+    if (this.pitBoxInfo && this.pitBoxInfo.pitLanePath && this.pitBoxInfo.pitLanePath.length > 1) {
+      ctx.beginPath();
+      this.pitBoxInfo.pitLanePath.forEach((pt, idx) => {
+        const [px, py] = toCanvas(pt.x, pt.z);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.85)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      const [bx, by] = toCanvas(this.pitBoxInfo.boxPos.x, this.pitBoxInfo.boxPos.z);
+      ctx.fillStyle = '#f5b700';
+      ctx.beginPath();
+      ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Start/finish line marker

@@ -104,6 +104,9 @@ async function bootstrap(): Promise<void> {
   let finalLapRadioSaid = false;
   let lowTireRadioSaid = false;
   let damageRadioSaid = false;
+  let aiCollisionCooldown = 0;
+  const invPlayerQuat = new THREE.Quaternion();
+  const localHitVec = new THREE.Vector3();
 
   const raceRadio = new RaceRadio((textTr) => {
     hud.showRadioCaption(textTr);
@@ -492,6 +495,7 @@ async function bootstrap(): Promise<void> {
     );
 
     hud.setCircuit(circuit);
+    hud.setPitBoxInfo(trackRenderer.getPitBoxInfo());
     hud.syncTeam(config.team);
     hud.syncVolume(config.masterVolume, soundEngine.isMuted());
 
@@ -820,8 +824,57 @@ async function bootstrap(): Promise<void> {
       );
     }
 
+    if (aiCollisionCooldown > 0) aiCollisionCooldown -= frameDt;
+
     const aiSnapshots = aiManager.getStandingsSnapshots();
-    const raceSnap = raceManager.update(paused ? 0 : frameDt, telemetry, aiSnapshots);
+    const pitPreSnap = pitManager.getSnapshot();
+    const raceSnap = raceManager.update(
+      paused ? 0 : frameDt,
+      telemetry,
+      aiSnapshots,
+      pitPreSnap.phase === 'in_pit_lane',
+      scSnap.phase === 'active',
+    );
+
+    // Real Player <-> AI physical collision knockback, damage, sound, vignette & FIA Stewards
+    if (!paused && aiCollisionCooldown <= 0 && !pitManager.isServicing()) {
+      for (let i = 0; i < aiSnapshots.length; i++) {
+        const ai = aiSnapshots[i];
+        const dx = telemetry.position.x - ai.position.x;
+        const dz = telemetry.position.z - ai.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.01 && dist < 2.65) {
+          aiCollisionCooldown = 0.65;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const aiSpeedMs = ai.speedKmh / 3.6;
+          const relSpeed = Math.max(4, Math.abs(telemetry.speedMs - aiSpeedMs));
+          const impactG = Math.min(34, 4.2 + relSpeed * 0.95);
+
+          invPlayerQuat
+            .set(telemetry.rotation.x, telemetry.rotation.y, telemetry.rotation.z, telemetry.rotation.w)
+            .invert();
+          localHitVec.set(-nx, 0, -nz).applyQuaternion(invPlayerQuat).normalize();
+          const impulseScale = Math.min(9500, 2600 + relSpeed * 220);
+
+          vehicle.applyExternalCollision(
+            impactG,
+            { x: localHitVec.x, y: localHitVec.y, z: localHitVec.z },
+            { x: nx * impulseScale, y: 0, z: nz * impulseScale },
+          );
+          const colDebris = vehicle.consumeDebrisEvents();
+          for (let d = 0; d < colDebris.length; d++) {
+            const ev = colDebris[d];
+            effectsManager.spawnDebris(ev.part, ev.pos, ev.vel);
+          }
+          soundEngine.playCrashImpact(impactG);
+          cameraController.triggerImpactShake(Math.min(1, impactG / 20));
+          hud.triggerImpactFlash();
+          raceManager.notifyCollision(impactG);
+          break;
+        }
+      }
+    }
 
     // Trigger Safety Car on major crashes during Race mode
     if (
@@ -874,18 +927,20 @@ async function bootstrap(): Promise<void> {
       pitCallbacks,
     );
 
-    // Auto-submit completed lap times to leaderboard (server + offline cache) & save Ghost lap
+    // Auto-submit valid completed lap times to leaderboard (server + offline cache) & save Ghost lap
     const completedLap = raceManager.consumeCompletedLap();
     if (completedLap && activeCircuit) {
-      replayRecorder.onLapCompleted(completedLap.lapTimeSec);
-      void submitLapTime(mainMenu.getServerUrl(), {
-        nickname: mainMenu.getNickname(),
-        circuitId: activeCircuit.id,
-        vehicleClass: activeVehicleClass,
-        teamId: activeTeam.id,
-        lapTimeMs: Math.round(completedLap.lapTimeSec * 1000),
-        penaltiesSec: completedLap.penaltiesSec,
-      });
+      if (completedLap.valid) {
+        replayRecorder.onLapCompleted(completedLap.lapTimeSec);
+        void submitLapTime(mainMenu.getServerUrl(), {
+          nickname: mainMenu.getNickname(),
+          circuitId: activeCircuit.id,
+          vehicleClass: activeVehicleClass,
+          teamId: activeTeam.id,
+          lapTimeMs: Math.round(completedLap.lapTimeSec * 1000),
+          penaltiesSec: completedLap.penaltiesSec,
+        });
+      }
     }
 
     // Record Replay frames at 30 Hz + update Best-Lap Ghost Car in Antrenman / Sıralama
@@ -1037,6 +1092,7 @@ async function bootstrap(): Promise<void> {
         raceSnap.standings,
         raceSnap.bestLapTimeSec,
         raceSnap.totalRaceTimeSec,
+        raceSnap.penaltyLog,
       );
     }
 
