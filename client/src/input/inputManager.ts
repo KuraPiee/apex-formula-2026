@@ -18,6 +18,13 @@ import {
 
 export type InputDeviceKind = 'keyboard' | 'gamepad' | 'wheel';
 
+export interface TouchInputState {
+  throttle: number;
+  brake: number;
+  steer: number;
+  overtake: boolean;
+}
+
 export interface WheelConfig {
   enabled: boolean;
   /** Effective steering rotation angle ratio (0.3 .. 1.0 of axis range) */
@@ -144,6 +151,7 @@ export class InputManager {
   private prevGamepadButtons: boolean[] = [];
   private rumbleEnabled = true;
   private inputBlocked = false;
+  private touchState: TouchInputState | null = null;
   private lastRumbleMs = 0;
   private lastKerbRumbleMs = 0;
   private lastSlipRumbleMs = 0;
@@ -301,6 +309,19 @@ export class InputManager {
   public setRumbleEnabled(enabled: boolean): void {
     this.rumbleEnabled = enabled;
     this.callbacks.onStateChanged?.();
+  }
+
+  public setTouchState(state: TouchInputState | null): void {
+    if (!state) {
+      this.touchState = null;
+      return;
+    }
+    this.touchState = {
+      throttle: clamp(state.throttle, 0, 1),
+      brake: clamp(state.brake, 0, 1),
+      steer: clamp(state.steer, -1, 1),
+      overtake: Boolean(state.overtake),
+    };
   }
 
   /** Block driving inputs (e.g. while main menu or pause overlay is open) while keeping pause key/Start active. */
@@ -665,6 +686,15 @@ export class InputManager {
     let steerTarget = kbSteerTarget;
     let overtakeActive = kbOvertake;
     let usingAnalog = false;
+
+    if (this.touchState) {
+      throttle = Math.max(throttle, this.touchState.throttle);
+      brake = Math.max(brake, this.touchState.brake);
+      overtakeActive = overtakeActive || this.touchState.overtake;
+      if (Math.abs(this.touchState.steer) > 0.01) {
+        steerTarget = this.touchState.steer;
+      }
+    }
 
     if (pad) {
       if (this.wheelConfig.enabled) {

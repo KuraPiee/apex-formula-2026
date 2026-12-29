@@ -929,6 +929,82 @@
   border-color: var(--ms-red);
 }
 
+/* ---------- Car Setup Panel in Garage Dock ---------- */
+.garage-setup-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 16px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--ms-line);
+}
+
+.setup-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.setup-sliders-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+
+.setup-slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+.setup-slider-item input[type='range'] {
+  width: 100%;
+  accent-color: var(--ms-red);
+}
+
+/* ---------- Championship / Career Tab (ŞAMPİYONA) ---------- */
+.champ-layout {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 20px;
+  align-items: stretch;
+  max-height: calc(100vh - 110px);
+  padding-bottom: 18px;
+}
+
+.champ-panel {
+  background: var(--ms-panel);
+  border-top: 2px solid var(--ms-red);
+  border-left: 1px solid var(--ms-line);
+  border-right: 1px solid var(--ms-line);
+  border-bottom: 1px solid var(--ms-line);
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.champ-round-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+}
+
+.champ-round-row.current {
+  background: rgba(225, 6, 0, 0.16);
+  border-left: 3px solid var(--ms-red);
+}
+
+.champ-round-row.done {
+  opacity: 0.72;
+}
+
 .nick-modal-backdrop {
   position: fixed;
   inset: 0;

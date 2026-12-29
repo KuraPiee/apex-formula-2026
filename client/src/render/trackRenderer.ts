@@ -381,6 +381,7 @@ export class TrackRenderer {
     this.buildCornerTireWalls();
     this.buildFloodlights(spatial);
     this.buildBiomeScenery(spatial);
+    this.buildIconicLandmarks(spatial);
 
     this.setWeather(weather);
     this.setStartLights(0, false);
@@ -2377,6 +2378,390 @@ export class TrackRenderer {
       // Park biome
       this.buildHorizonRidges(cx, cz, radius + 340, 'park', 105);
       this.buildInstancedTrees(spatial, 'mixed', 380, radius + 280);
+    }
+  }
+
+  /**
+   * Builds iconic signature landmarks per famous circuit (Monte Carlo lighted tunnel + yachts,
+   * Las Vegas/Singapore neon arches + Sphere/Marina skyline, İstanbul Park arched overpass,
+   * Monza/Spa historic park arches + race control tower).
+   */
+  private buildIconicLandmarks(spatial: SpatialTrackCheck): void {
+    const id = this.circuit.id;
+    const samples = this.circuit.samples;
+    const n = samples.length;
+    const b = this.circuit.bounds;
+    const cx = (b.minX + b.maxX) * 0.5;
+    const cz = (b.minZ + b.maxZ) * 0.5;
+    const maxRadius = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) * 0.55;
+
+    if (id === 'mc-1929') {
+      // 1. Iconic Lighted Monaco Tunnel (~58%..66% of circuit length, clear of pit box)
+      const startIdx = Math.floor(n * 0.58);
+      const endIdx = Math.min(n - 6, Math.floor(n * 0.66));
+      const archSegs = 12;
+      const count = Math.max(2, endIdx - startIdx + 1);
+      const verts: number[] = [];
+      const indices: number[] = [];
+
+      for (let k = 0; k < count; k++) {
+        const s = samples[startIdx + k];
+        const halfSpan = s.roadWidth * 0.5 + 3.2;
+        const archH = 7.2;
+        for (let a = 0; a <= archSegs; a++) {
+          const theta = (a / archSegs) * Math.PI; // 0 = right base, PI = left base
+          const lat = Math.cos(theta) * halfSpan;
+          const h = Math.sin(theta) * archH;
+          verts.push(
+            s.pos.x + s.right.x * lat + s.up.x * h,
+            s.pos.y + s.right.y * lat + s.up.y * h - 0.3,
+            s.pos.z + s.right.z * lat + s.up.z * h,
+          );
+        }
+        if (k < count - 1) {
+          const row0 = k * (archSegs + 1);
+          const row1 = (k + 1) * (archSegs + 1);
+          for (let a = 0; a < archSegs; a++) {
+            const p0 = row0 + a;
+            const p1 = row0 + a + 1;
+            const p2 = row1 + a;
+            const p3 = row1 + a + 1;
+            indices.push(p0, p2, p1, p1, p2, p3);
+          }
+        }
+      }
+
+      const tunnelGeo = this.trackGeo(new THREE.BufferGeometry());
+      tunnelGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      tunnelGeo.setIndex(indices);
+      tunnelGeo.computeVertexNormals();
+      const tunnelMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#222831',
+          roughness: 0.78,
+          metalness: 0.18,
+          side: THREE.DoubleSide,
+        }),
+      );
+      this.group.add(new THREE.Mesh(tunnelGeo, tunnelMat));
+
+      // Warm glowing ceiling strip lights every ~3 samples inside tunnel
+      const stripGeo = this.trackGeo(new THREE.BoxGeometry(3.8, 0.18, 0.9));
+      const stripMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: '#ffdf9e' }),
+      );
+      for (let k = 2; k < count - 2; k += 3) {
+        const s = samples[startIdx + k];
+        const g = new THREE.Group();
+        g.applyMatrix4(
+          sampleFrameMatrix(
+            new THREE.Vector3(s.pos.x, s.pos.y, s.pos.z),
+            new THREE.Vector3(s.right.x, s.right.y, s.right.z).normalize(),
+            new THREE.Vector3(s.up.x, s.up.y, s.up.z).normalize(),
+            new THREE.Vector3(s.tangent.x, s.tangent.y, s.tangent.z).normalize(),
+          ),
+        );
+        const strip = new THREE.Mesh(stripGeo, stripMat);
+        strip.position.set(0, 6.72, 0);
+        g.add(strip);
+        this.group.add(g);
+      }
+
+      // Tunnel warm light pools (subtle, clearcoat showcase!)
+      for (const frac of [0.25, 0.75]) {
+        const sp = samples[startIdx + Math.floor(count * frac)];
+        const pl = new THREE.PointLight('#ffdda0', 48, 95, 1.3);
+        pl.position.set(sp.pos.x, sp.pos.y + 5.6, sp.pos.z);
+        this.group.add(pl);
+      }
+
+      // Tunnel entrance & exit portal headers
+      const portalTex = this.trackTex(
+        createTextBannerTexture('MONACO TÜNELİ', 'MONTE CARLO  •  DİKKAT', '#111827', '#f59e0b', '#f8fafc', 512, 128),
+      );
+      const portalMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: portalTex,
+          emissiveMap: portalTex,
+          emissive: new THREE.Color('#ffd580'),
+          emissiveIntensity: 0.45,
+        }),
+      );
+      for (const pIdx of [startIdx, endIdx]) {
+        const sp = samples[pIdx];
+        const pg = new THREE.Group();
+        pg.applyMatrix4(
+          sampleFrameMatrix(
+            new THREE.Vector3(sp.pos.x, sp.pos.y, sp.pos.z),
+            new THREE.Vector3(sp.right.x, sp.right.y, sp.right.z).normalize(),
+            new THREE.Vector3(sp.up.x, sp.up.y, sp.up.z).normalize(),
+            new THREE.Vector3(sp.tangent.x, sp.tangent.y, sp.tangent.z).normalize(),
+          ),
+        );
+        const hdr = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(sp.roadWidth + 4.5, 1.35, 0.85)), portalMat);
+        hdr.position.set(0, 7.2, 0);
+        pg.add(hdr);
+        this.group.add(pg);
+      }
+
+      // 2. 10 Luxury Harbor Yachts floating on the Mediterranean Sea outside island apron
+      const seaY = b.minY - 2.15;
+      const hullMat = this.trackMat(
+        new THREE.MeshPhysicalMaterial({ color: '#f8fafc', roughness: 0.2, metalness: 0.12, clearcoat: 0.9 }),
+      );
+      const cabinGlassMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#0f172a',
+          emissive: new THREE.Color('#ffe5b4'),
+          emissiveIntensity: 0.42,
+          roughness: 0.15,
+          metalness: 0.85,
+        }),
+      );
+      const deckMat = this.trackMat(
+        new THREE.MeshStandardMaterial({ color: '#b48a5f', roughness: 0.72 }),
+      );
+      const mastMat = this.trackMat(
+        new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.35, metalness: 0.8 }),
+      );
+
+      for (let i = 0; i < 10; i++) {
+        const ang = (i / 10) * Math.PI * 2 + 0.22;
+        const r = maxRadius + 165 + (i % 3) * 58;
+        const yx = cx + Math.cos(ang) * r;
+        const yz = cz + Math.sin(ang) * r;
+        if (!isClearOfTrack(spatial, yx, yz, 36)) continue;
+
+        const scale = 0.9 + (i % 4) * 0.24;
+        const yacht = new THREE.Group();
+        yacht.position.set(yx, seaY, yz);
+        yacht.rotation.y = ang + Math.PI * 0.5 + (i % 2 === 0 ? 0.2 : -0.2);
+        yacht.scale.setScalar(scale);
+
+        const hull = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.5, 4.2, 34)), hullMat);
+        hull.position.set(0, 1.8, 0);
+        const bow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(6.6, 12, 4)), hullMat);
+        bow.rotation.set(-Math.PI * 0.5, Math.PI * 0.25, 0);
+        bow.scale.set(1.0, 1.0, 0.45);
+        bow.position.set(0, 2.0, -21.5);
+        const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.6, 0.35, 31)), deckMat);
+        deck.position.set(0, 4.05, 0.8);
+        const cab1 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 3.1, 18)), hullMat);
+        cab1.position.set(0, 5.6, 1.2);
+        const win1 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.4, 1.1, 15.5)), cabinGlassMat);
+        win1.position.set(0, 5.8, 1.2);
+        const cab2 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 2.4, 10.5)), hullMat);
+        cab2.position.set(0, 8.2, 2.8);
+        const mast = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.18, 0.35, 11, 8)), mastMat);
+        mast.position.set(0, 14.5, 4.2);
+
+        yacht.add(hull, bow, deck, cab1, win1, cab2, mast);
+        this.group.add(yacht);
+      }
+      return;
+    }
+
+    if (id === 'us-2023' || id === 'sg-2008') {
+      // 3 Glowing Neon Street Archways spanning across the track
+      const neonColors = ['#00e5ff', '#ff2a85', '#ffbe0b'];
+      const fracs = [0.22, 0.48, 0.74];
+      for (let i = 0; i < 3; i++) {
+        const s = samples[Math.floor(n * fracs[i])];
+        const g = new THREE.Group();
+        g.applyMatrix4(
+          sampleFrameMatrix(
+            new THREE.Vector3(s.pos.x, s.pos.y, s.pos.z),
+            new THREE.Vector3(s.right.x, s.right.y, s.right.z).normalize(),
+            new THREE.Vector3(s.up.x, s.up.y, s.up.z).normalize(),
+            new THREE.Vector3(s.tangent.x, s.tangent.y, s.tangent.z).normalize(),
+          ),
+        );
+        const archR = s.roadWidth * 0.5 + 3.4;
+        const archGeo = this.trackGeo(new THREE.TorusGeometry(archR, 0.42, 10, 32, Math.PI));
+        const archMat = this.trackMat(new THREE.MeshBasicMaterial({ color: neonColors[i] }));
+        const arch = new THREE.Mesh(archGeo, archMat);
+        arch.position.set(0, 0.2, 0);
+        g.add(arch);
+        this.group.add(g);
+      }
+
+      if (id === 'us-2023') {
+        // Giant Illuminated LED Sphere Landmark outside track bounds
+        const sphereTex = this.trackTex(
+          createTextBannerTexture('APEX VEGAS', '2026 NIGHT GP', '#110a2e', '#ff2a85', '#00e5ff', 1024, 512),
+        );
+        const sphereMat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            map: sphereTex,
+            emissiveMap: sphereTex,
+            emissive: new THREE.Color('#ffffff'),
+            emissiveIntensity: 1.15,
+            roughness: 0.25,
+          }),
+        );
+        const sphere = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(48, 32, 24)), sphereMat);
+        sphere.position.set(cx + maxRadius + 150, b.minY + 42, cz - 80);
+        this.group.add(sphere);
+      } else {
+        // Iconic 3-Tower Marina SkyPark Landmark for Singapore
+        const towerMat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: '#1b2b42',
+            emissive: new THREE.Color('#38bdf8'),
+            emissiveIntensity: 0.28,
+            roughness: 0.22,
+            metalness: 0.8,
+          }),
+        );
+        const deckGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#e2f4ff' }));
+        const marina = new THREE.Group();
+        marina.position.set(cx - maxRadius - 140, b.minY - 1, cz + 60);
+        for (const tz of [-42, 0, 42]) {
+          const tower = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(22, 145, 22)), towerMat);
+          tower.position.set(0, 72.5, tz);
+          marina.add(tower);
+        }
+        const skyDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(30, 8, 138)), deckGlowMat);
+        skyDeck.position.set(4, 148, 0);
+        marina.add(skyDeck);
+        this.group.add(marina);
+      }
+      return;
+    }
+
+    if (id === 'tr-2005') {
+      // Iconic White Arched Pedestrian Overpass Bridge spanning İstanbul Park
+      const s = samples[Math.floor(n * 0.32)];
+      const g = new THREE.Group();
+      g.applyMatrix4(
+        sampleFrameMatrix(
+          new THREE.Vector3(s.pos.x, s.pos.y, s.pos.z),
+          new THREE.Vector3(s.right.x, s.right.y, s.right.z).normalize(),
+          new THREE.Vector3(s.up.x, s.up.y, s.up.z).normalize(),
+          new THREE.Vector3(s.tangent.x, s.tangent.y, s.tangent.z).normalize(),
+        ),
+      );
+      const halfSpan = s.roadWidth * 0.5 + 5.2;
+      const whiteSteel = this.trackMat(
+        new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.32, metalness: 0.35 }),
+      );
+      const redTrim = this.trackMat(
+        new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.4 }),
+      );
+      const glassWalk = this.trackMat(
+        new THREE.MeshPhysicalMaterial({ color: '#1e293b', roughness: 0.12, metalness: 0.85, clearcoat: 1.0 }),
+      );
+
+      const bridgeDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfSpan * 2 + 2, 2.2, 4.2)), glassWalk);
+      bridgeDeck.position.set(0, 8.6, 0);
+      const trimTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfSpan * 2 + 2.2, 0.38, 4.4)), redTrim);
+      trimTop.position.set(0, 9.8, 0);
+      const archGeo = this.trackGeo(new THREE.TorusGeometry(halfSpan + 1.0, 0.42, 10, 36, Math.PI));
+      const archF = new THREE.Mesh(archGeo, whiteSteel);
+      archF.position.set(0, 4.0, 2.2);
+      const archB = new THREE.Mesh(archGeo, whiteSteel);
+      archB.position.set(0, 4.0, -2.2);
+      const pierGeo = this.trackGeo(new THREE.BoxGeometry(2.2, 8.8, 4.6));
+      const pierL = new THREE.Mesh(pierGeo, whiteSteel);
+      pierL.position.set(-halfSpan - 1.0, 4.4, 0);
+      const pierR = new THREE.Mesh(pierGeo, whiteSteel);
+      pierR.position.set(halfSpan + 1.0, 4.4, 0);
+      g.add(bridgeDeck, trimTop, archF, archB, pierL, pierR);
+      this.group.add(g);
+
+      // Red/white hillside paddock banners along Turn 8/9 sweeping hillside
+      const bannerTex = this.trackTex(
+        createTextBannerTexture('İSTANBUL PARK', 'TÜRKİYE GRAND PRIX', '#b91c1c', '#f8fafc', '#ffffff', 512, 128),
+      );
+      const bMat = this.trackMat(new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.6 }));
+      const hsIdx = Math.floor(n * 0.56);
+      const hs = samples[hsIdx];
+      const hSide = (hs.curvature >= 0 ? 1 : -1) as -1 | 1;
+      for (let k = -1; k <= 1; k++) {
+        const sp = samples[(hsIdx + k * 6 + n) % n];
+        const dist = sp.roadWidth * 0.5 + this.getSafeRunoff(hsIdx + k * 6, hSide) + 6.5;
+        const bx = sp.pos.x + sp.right.x * hSide * dist;
+        const bz = sp.pos.z + sp.right.z * hSide * dist;
+        if (!isClearOfTrack(spatial, bx, bz, 3.5)) continue;
+        const bm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10, 2.4, 0.3)), bMat);
+        bm.position.set(bx, sp.pos.y + 3.2, bz);
+        bm.lookAt(sp.pos.x, sp.pos.y + 2.0, sp.pos.z);
+        this.group.add(bm);
+      }
+      return;
+    }
+
+    if (id === 'it-1922' || id === 'be-1925') {
+      // Historic Stone/Steel Park Overpass Arch + Hillside Race Control Tower
+      const s = samples[Math.floor(n * 0.38)];
+      const g = new THREE.Group();
+      g.applyMatrix4(
+        sampleFrameMatrix(
+          new THREE.Vector3(s.pos.x, s.pos.y, s.pos.z),
+          new THREE.Vector3(s.right.x, s.right.y, s.right.z).normalize(),
+          new THREE.Vector3(s.up.x, s.up.y, s.up.z).normalize(),
+          new THREE.Vector3(s.tangent.x, s.tangent.y, s.tangent.z).normalize(),
+        ),
+      );
+      const halfSpan = s.roadWidth * 0.5 + 4.4;
+      const stoneMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#6b655c', roughness: 0.92 }));
+      const steelMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#27303d', roughness: 0.45, metalness: 0.72 }));
+      const pGeo = this.trackGeo(new THREE.BoxGeometry(2.6, 8.6, 4.2));
+      const pL = new THREE.Mesh(pGeo, stoneMat);
+      pL.position.set(-halfSpan - 1.2, 4.3, 0);
+      const pR = new THREE.Mesh(pGeo, stoneMat);
+      pR.position.set(halfSpan + 1.2, 4.3, 0);
+      const labelTex = this.trackTex(
+        createTextBannerTexture(
+          id === 'it-1922' ? 'AUTODROMO' : 'ARDENNES',
+          id === 'it-1922' ? 'MONZA  •  1922' : 'SPA  •  1925',
+          '#181c22',
+          id === 'it-1922' ? '#e10600' : '#f59e0b',
+          '#f8fafc',
+          512,
+          128,
+        ),
+      );
+      const deckMat = this.trackMat(new THREE.MeshStandardMaterial({ map: labelTex, roughness: 0.5 }));
+      const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfSpan * 2 + 2.8, 2.1, 3.6)), steelMat);
+      deck.position.set(0, 8.4, 0);
+      const signF = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(halfSpan * 1.9, 1.8)), deckMat);
+      signF.position.set(0, 8.4, 1.84);
+      const signB = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(halfSpan * 1.9, 1.8)), deckMat);
+      signB.rotation.y = Math.PI;
+      signB.position.set(0, 8.4, -1.84);
+      g.add(pL, pR, deck, signF, signB);
+      this.group.add(g);
+
+      // Hillside Race Control Observation Tower
+      const s0 = samples[0];
+      const oppSide = (-this.circuit.profile.pitSide) as -1 | 1;
+      const dist = s0.roadWidth * 0.5 + s0.runoffWidth + 28;
+      const tx = s0.pos.x + s0.right.x * oppSide * dist;
+      const tz = s0.pos.z + s0.right.z * oppSide * dist;
+      const tower = new THREE.Group();
+      tower.position.set(tx, s0.pos.y, tz);
+      const base = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9, 22, 9)), stoneMat);
+      base.position.set(0, 11, 0);
+      const glassTop = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(11.5, 4.6, 11.5)),
+        this.trackMat(
+          new THREE.MeshPhysicalMaterial({
+            color: '#0f1c2e',
+            emissive: new THREE.Color('#ffe8c4'),
+            emissiveIntensity: this.weather === 'night' ? 0.5 : 0.1,
+            roughness: 0.1,
+            metalness: 0.9,
+          }),
+        ),
+      );
+      glassTop.position.set(0, 24, 0);
+      const cap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(12.2, 0.8, 12.2)), steelMat);
+      cap.position.set(0, 26.6, 0);
+      const spire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.28, 10, 6)), steelMat);
+      spire.position.set(0, 31.8, 0);
+      tower.add(base, glassTop, cap, spire);
+      this.group.add(tower);
     }
   }
 

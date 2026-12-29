@@ -1,7 +1,11 @@
 import {
   type AeroZone,
+  CAR_SETUP_PRESETS,
+  type CarSetupConfig,
+  type CarSetupPresetId,
   CIRCUIT_HORIZONTAL_SCALE,
   type CircuitBiome,
+  DEFAULT_CAR_SETUP,
   FICTIONAL_TEAMS,
   type GeoJsonCircuitCollection,
   type GeoJsonCircuitFeature,
@@ -9,6 +13,7 @@ import {
   VEHICLE_CLASSES,
   type VehicleClassId,
   buildCircuitFromGeoJson,
+  clampCarSetup,
   getCircuitProfile,
 } from '@apex/shared';
 import type { InputManager } from '../input/inputManager.js';
@@ -27,6 +32,7 @@ import {
 } from '../net/leaderboardClient.js';
 import type { MultiplayerClient, RoomStateSnapshot } from '../net/multiplayerClient.js';
 import { AI_DIFFICULTY_LABELS_TR, type AiDifficulty } from '../race/aiDriver.js';
+import type { ChampionshipManager } from '../race/championshipManager.js';
 import {
   SESSION_MODE_LABELS_TR,
   type SessionMode,
@@ -53,14 +59,19 @@ export interface RaceLaunchConfig {
   quality: GraphicsQuality;
   masterVolume: number;
   isMultiplayer?: boolean;
+  isChampionship?: boolean;
+  setup?: CarSetupConfig;
 }
 
 export interface MainMenuCallbacks {
   onSelectVehicleClass: (classId: VehicleClassId) => void;
   onSelectTeam: (team: TeamSpec) => void;
   onSelectTireCompound: (compound: TireCompound) => void;
+  onChangeSetup: (setup: CarSetupConfig) => void;
   onSelectQuality: (quality: GraphicsQuality) => void;
   onChangeVolume: (volume: number) => void;
+  onToggleRadio: (enabled: boolean) => void;
+  onToggleTouch: (enabled: boolean) => void;
   onStartRace: (config: RaceLaunchConfig) => void;
   onResume: () => void;
   onRestart: () => void;
@@ -130,7 +141,9 @@ const DEFAULT_SERVER_URL =
     ? 'ws://localhost:2567'
     : 'wss://apex-formula-2026-server.onrender.com';
 
-type MenuTab = 'yaris' | 'pistler' | 'garaj' | 'siralama' | 'coklu' | 'ayarlar';
+type MenuTab = 'yaris' | 'pistler' | 'garaj' | 'sampiyona' | 'siralama' | 'coklu' | 'ayarlar';
+
+const SETUP_STORAGE_PREFIX = 'apex26_setup_';
 
 export class MainMenu {
   private readonly menuRoot: HTMLElement;
@@ -138,6 +151,7 @@ export class MainMenu {
   private readonly finishRoot: HTMLElement;
   private readonly inputManager: InputManager;
   private readonly mpClient: MultiplayerClient;
+  private readonly champManager: ChampionshipManager;
   private readonly callbacks: MainMenuCallbacks;
 
   private circuits: CircuitListEntry[] = [];
@@ -166,6 +180,10 @@ export class MainMenu {
   private lbSource: 'server' | 'local' = 'local';
   private lbLoading = false;
 
+  // Car Setup, Radio & Touch state
+  private radioEnabled = true;
+  private touchEnabled = false;
+
   // Custom key rebinding capture state
   private listeningAction: BindableAction | null = null;
   private keyCaptureHandler: ((ev: KeyboardEvent) => void) | null = null;
@@ -192,20 +210,24 @@ export class MainMenu {
     finishRoot: HTMLElement,
     inputManager: InputManager,
     mpClient: MultiplayerClient,
+    champManager: ChampionshipManager,
     callbacks: MainMenuCallbacks,
     initialTeam: TeamSpec,
     initialQuality: GraphicsQuality,
     initialVolume = 0.7,
+    initialTouchEnabled = false,
   ) {
     this.menuRoot = menuRoot;
     this.pauseRoot = pauseRoot;
     this.finishRoot = finishRoot;
     this.inputManager = inputManager;
     this.mpClient = mpClient;
+    this.champManager = champManager;
     this.callbacks = callbacks;
     this.selectedTeam = initialTeam;
     this.selectedQuality = initialQuality;
     this.masterVolume = initialVolume;
+    this.touchEnabled = initialTouchEnabled;
     this.nickname = getSavedNickname() ?? 'Pilot';
     this.mpPlayerName = this.nickname;
 
@@ -287,6 +309,25 @@ export class MainMenu {
     return this.getSelectedCircuit()?.feature ?? this.circuits[0]?.feature ?? null;
   }
 
+  public getSetupForCircuit(circuitId: string): CarSetupConfig {
+    try {
+      const raw = localStorage.getItem(`${SETUP_STORAGE_PREFIX}${circuitId}`);
+      if (raw) return clampCarSetup(JSON.parse(raw) as Partial<CarSetupConfig>);
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_CAR_SETUP };
+  }
+
+  private saveSetupForCircuit(circuitId: string, setup: CarSetupConfig): void {
+    try {
+      localStorage.setItem(`${SETUP_STORAGE_PREFIX}${circuitId}`, JSON.stringify(setup));
+    } catch {
+      // ignore
+    }
+    this.callbacks.onChangeSetup(setup);
+  }
+
   public getSelectedConfig(): RaceLaunchConfig | null {
     const c = this.getSelectedCircuit();
     if (!c) return null;
@@ -302,6 +343,7 @@ export class MainMenu {
       aiDifficulty: this.selectedDifficulty,
       quality: this.selectedQuality,
       masterVolume: this.masterVolume,
+      setup: this.getSetupForCircuit(c.id),
     };
   }
 
@@ -495,6 +537,7 @@ export class MainMenu {
             <button class="menu-tab-btn active" data-tab="yaris">YARIŞ</button>
             <button class="menu-tab-btn" data-tab="pistler">PİSTLER <span class="menu-tab-count" id="nav-circuit-count">40</span></button>
             <button class="menu-tab-btn" data-tab="garaj">GARAJ &amp; MOTOR</button>
+            <button class="menu-tab-btn" data-tab="sampiyona">ŞAMPİYONA</button>
             <button class="menu-tab-btn" data-tab="siralama">SIRALAMA</button>
             <button class="menu-tab-btn" data-tab="coklu">ÇOK OYUNCULU</button>
             <button class="menu-tab-btn" data-tab="ayarlar">AYARLAR</button>
@@ -541,7 +584,8 @@ export class MainMenu {
       this.activeTab === 'pistler' ||
         this.activeTab === 'ayarlar' ||
         this.activeTab === 'coklu' ||
-        this.activeTab === 'siralama',
+        this.activeTab === 'siralama' ||
+        this.activeTab === 'sampiyona',
     );
   }
 
@@ -630,6 +674,12 @@ export class MainMenu {
     if (this.activeTab === 'garaj') {
       this.footerEl.classList.add('hidden');
       this.renderGarageDock();
+      return;
+    }
+
+    if (this.activeTab === 'sampiyona') {
+      this.footerEl.classList.add('hidden');
+      this.renderChampionshipTab();
       return;
     }
 
@@ -909,6 +959,14 @@ export class MainMenu {
       )
       .join('');
 
+    const setup = this.getSetupForCircuit(this.selectedCircuitId);
+    const presetButtons = (Object.keys(CAR_SETUP_PRESETS) as CarSetupPresetId[])
+      .map(
+        (id) =>
+          `<button class="pause-mini-btn" data-setup-preset="${id}">${CAR_SETUP_PRESETS[id].labelTr}</button>`,
+      )
+      .join('');
+
     this.stageEl.innerHTML = `
       <div class="garage-dock menu-interactive">
         <div class="garage-row-top">${classCards}</div>
@@ -917,8 +975,61 @@ export class MainMenu {
           <div class="inline-seg-group">${tireBtns}</div>
           <button class="garage-mini-cta" id="garage-go-btn"><span>${this.selectedSession === 'race' ? 'YARIŞA BAŞLA' : 'PİSTE ÇIK'}</span></button>
         </div>
+        <div class="garage-setup-row">
+          <div class="setup-presets">
+            <span class="ms-setting-label" style="margin:0 4px 0 0;">KURULUM:</span>
+            ${presetButtons}
+          </div>
+          <div class="setup-sliders-grid">
+            <div class="setup-slider-item">
+              <span>Ön Kanat: <b id="sv-fw">${setup.frontWing}</b></span>
+              <input type="range" id="sl-fw" min="1" max="10" step="1" value="${setup.frontWing}" />
+            </div>
+            <div class="setup-slider-item">
+              <span>Arka Kanat: <b id="sv-rw">${setup.rearWing}</b></span>
+              <input type="range" id="sl-rw" min="1" max="10" step="1" value="${setup.rearWing}" />
+            </div>
+            <div class="setup-slider-item">
+              <span>Süspansiyon: <b id="sv-st">${setup.suspensionStiffness}</b></span>
+              <input type="range" id="sl-st" min="1" max="10" step="1" value="${setup.suspensionStiffness}" />
+            </div>
+            <div class="setup-slider-item">
+              <span>Yükseklik: <b id="sv-rh">${setup.rideHeight}</b></span>
+              <input type="range" id="sl-rh" min="1" max="10" step="1" value="${setup.rideHeight}" />
+            </div>
+            <div class="setup-slider-item">
+              <span>Fren Bas.: <b id="sv-bp">%${Math.round(setup.brakePressure * 100)}</b></span>
+              <input type="range" id="sl-bp" min="0.75" max="1.0" step="0.01" value="${setup.brakePressure}" />
+            </div>
+          </div>
+        </div>
       </div>
     `;
+
+    this.stageEl.querySelectorAll<HTMLButtonElement>('[data-setup-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = btn.dataset.setupPreset as CarSetupPresetId;
+        this.saveSetupForCircuit(this.selectedCircuitId, { ...CAR_SETUP_PRESETS[pid].setup });
+        this.renderGarageDock();
+      });
+    });
+
+    const wireSlider = (id: string, lblId: string, apply: (s: CarSetupConfig, v: number) => void, fmt: (v: number) => string): void => {
+      const sl = this.stageEl.querySelector<HTMLInputElement>(id);
+      const lbl = this.stageEl.querySelector(lblId);
+      sl?.addEventListener('input', () => {
+        const v = parseFloat(sl.value);
+        const cur = this.getSetupForCircuit(this.selectedCircuitId);
+        apply(cur, v);
+        this.saveSetupForCircuit(this.selectedCircuitId, clampCarSetup(cur));
+        if (lbl) lbl.textContent = fmt(v);
+      });
+    };
+    wireSlider('#sl-fw', '#sv-fw', (s, v) => (s.frontWing = v), (v) => String(v));
+    wireSlider('#sl-rw', '#sv-rw', (s, v) => (s.rearWing = v), (v) => String(v));
+    wireSlider('#sl-st', '#sv-st', (s, v) => (s.suspensionStiffness = v), (v) => String(v));
+    wireSlider('#sl-rh', '#sv-rh', (s, v) => (s.rideHeight = v), (v) => String(v));
+    wireSlider('#sl-bp', '#sv-bp', (s, v) => (s.brakePressure = v), (v) => `%${Math.round(v * 100)}`);
 
     this.stageEl.querySelectorAll<HTMLButtonElement>('[data-tire]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1156,10 +1267,159 @@ export class MainMenu {
       this.lbSource = 'local';
     } finally {
       this.lbLoading = false;
-      if (this.activeTab === 'siralama') {
+      if (this.activeTab === 'sampiyona') {
+      this.footerEl.classList.add('hidden');
+      this.renderChampionshipTab();
+      return;
+    }
+
+    if (this.activeTab === 'siralama') {
         this.renderLeaderboardTab();
       }
     }
+  }
+
+  private renderChampionshipTab(): void {
+    const st = this.champManager.getState();
+
+    if (!st) {
+      this.stageEl.innerHTML = `
+        <div class="champ-layout menu-interactive" style="grid-template-columns:minmax(420px, 600px);">
+          <div class="champ-panel">
+            <div class="ms-drawer-head">
+              <div class="ms-drawer-title">Şampiyona / Kariyer Modu</div>
+              <div class="ms-drawer-badge">8 Yarışlık Sezon</div>
+            </div>
+            <div class="mp-body">
+              <div style="font-size:13px;color:#e5e7eb;line-height:1.5;">
+                8 ikonik pistten oluşan FIA puanlı (25–18–15–12–10–8–6–4) sezonda <b>Pilotlar</b> ve <b>Takımlar</b> şampiyonluğu için yarış!
+              </div>
+              <div class="ms-device-note">
+                Takım: <b>${this.selectedTeam.name}</b> · Sınıf: <b>${this.getVehicleClassMeta(this.selectedVehicleClass).nameTr}</b> · Zorluk: <b>${AI_DIFFICULTY_LABELS_TR[this.selectedDifficulty]}</b>
+              </div>
+              <button class="mp-btn primary" id="champ-start-btn">YENİ SEZON BAŞLAT</button>
+            </div>
+          </div>
+        </div>
+      `;
+      this.stageEl.querySelector('#champ-start-btn')!.addEventListener('click', () => {
+        this.champManager.startNewSeason(
+          this.selectedTeam.id,
+          this.nickname,
+          this.selectedVehicleClass,
+          this.selectedDifficulty,
+        );
+        this.renderChampionshipTab();
+      });
+      return;
+    }
+
+    const curRound = this.champManager.getCurrentRound();
+    const roundRows = st.rounds
+      .map(
+        (r, idx) => `
+      <div class="champ-round-row ${idx === st.currentRoundIndex ? 'current' : r.completed ? 'done' : ''}">
+        <span><b>${r.round}.</b> ${r.nameTr} <span style="color:#9ca3af;font-size:10px;">(${r.countryTr})</span></span>
+        <span style="font-size:11px;font-weight:700;color:${r.completed ? '#4ade80' : idx === st.currentRoundIndex ? '#f5b700' : '#9ca3af'};">
+          ${r.completed ? `P${r.playerPosition ?? '-'} ✓` : idx === st.currentRoundIndex ? 'SIRADAKİ' : `${r.laps} TUR`}
+        </span>
+      </div>`,
+      )
+      .join('');
+
+    const driverRows = st.drivers
+      .map(
+        (d, i) => `
+      <tr class="${d.isPlayer ? 'is-me' : ''}">
+        <td>${i + 1}</td>
+        <td><span style="display:inline-block;width:4px;height:11px;background:${d.teamColor};transform:skewX(-12deg);margin-right:6px;"></span>${d.name}</td>
+        <td>${d.wins}</td>
+        <td style="text-align:right;"><b>${d.points}</b></td>
+      </tr>`,
+      )
+      .join('');
+
+    const teamRows = st.teams
+      .map(
+        (tm, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td><span style="display:inline-block;width:4px;height:11px;background:${tm.teamColor};transform:skewX(-12deg);margin-right:6px;"></span>${tm.teamName}</td>
+        <td style="text-align:right;"><b>${tm.points}</b></td>
+      </tr>`,
+      )
+      .join('');
+
+    this.stageEl.innerHTML = `
+      <div class="champ-layout menu-interactive">
+        <div class="champ-panel">
+          <div class="ms-drawer-head">
+            <div class="ms-drawer-title">Sezon ${st.seasonNumber} Takvimi</div>
+            <button class="pause-mini-btn" id="champ-reset-btn">Yeni Sezon</button>
+          </div>
+          <div class="ms-scroll">${roundRows}</div>
+          <div style="padding:12px 14px;border-top:1px solid rgba(255,255,255,0.1);">
+            ${
+              curRound
+                ? `<button class="mp-btn primary" id="champ-next-btn" style="width:100%;">SIRADAKİ YARIŞA ÇIK (${curRound.round}/8 • ${curRound.nameTr})</button>`
+                : `<div style="text-align:center;font-weight:800;color:#4ade80;padding:6px;">SEZON TAMAMLANDI! ŞAMPİYON: ${st.drivers[0]?.name ?? '-'}</div>`
+            }
+          </div>
+        </div>
+
+        <div class="champ-panel">
+          <div class="ms-drawer-head">
+            <div class="ms-drawer-title">Pilotlar &amp; Takımlar Şampiyonası</div>
+          </div>
+          <div class="lb-table-scroll">
+            <div class="ms-setting-label" style="margin-top:8px;">Pilotlar Şampiyonası</div>
+            <table class="lb-table">
+              <thead><tr><th>#</th><th>Pilot</th><th>Gal.</th><th style="text-align:right;">Puan</th></tr></thead>
+              <tbody>${driverRows}</tbody>
+            </table>
+            <div class="ms-setting-label" style="margin-top:14px;">Takımlar Şampiyonası</div>
+            <table class="lb-table">
+              <thead><tr><th>#</th><th>Takım</th><th style="text-align:right;">Puan</th></tr></thead>
+              <tbody>${teamRows}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.stageEl.querySelector('#champ-reset-btn')?.addEventListener('click', () => {
+      this.champManager.startNewSeason(
+        this.selectedTeam.id,
+        this.nickname,
+        this.selectedVehicleClass,
+        this.selectedDifficulty,
+      );
+      this.renderChampionshipTab();
+    });
+
+    this.stageEl.querySelector('#champ-next-btn')?.addEventListener('click', () => {
+      if (!curRound) return;
+      const feature = this.getCircuitFeatureById(curRound.circuitId) ?? this.getDefaultFeature();
+      if (!feature) return;
+      const team = FICTIONAL_TEAMS.find((t) => t.id === st.playerTeamId) ?? this.selectedTeam;
+      this.selectedCircuitId = curRound.circuitId;
+      this.selectedWeather = curRound.weather;
+      this.callbacks.onStartRace({
+        feature,
+        circuitId: curRound.circuitId,
+        vehicleClass: st.vehicleClass,
+        team,
+        tireCompound: curRound.weather === 'rain' ? 'wet' : this.selectedTireCompound,
+        weather: curRound.weather,
+        sessionMode: 'race',
+        lapCount: curRound.laps,
+        aiDifficulty: st.difficulty,
+        quality: this.selectedQuality,
+        masterVolume: this.masterVolume,
+        isChampionship: true,
+        setup: this.getSetupForCircuit(curRound.circuitId),
+      });
+    });
   }
 
   private renderLeaderboardTab(): void {
@@ -1624,6 +1884,14 @@ export class MainMenu {
               <span>Direksiyon Seti Modu</span>
               <input type="checkbox" id="ms-wheel-mode" ${this.inputManager.wheelConfig.enabled ? 'checked' : ''} />
             </div>
+            <div class="ms-setting-row">
+              <span>Yarış Mühendisi Telsizi</span>
+              <input type="checkbox" id="ms-radio-toggle" ${this.radioEnabled ? 'checked' : ''} />
+            </div>
+            <div class="ms-setting-row">
+              <span>Dokunmatik Kontroller (Mobil/Tablet)</span>
+              <input type="checkbox" id="ms-touch-toggle" ${this.touchEnabled ? 'checked' : ''} />
+            </div>
 
             <div class="ms-device-note" id="ms-pad-status">
               ${padName ? `Bağlı kontrolcü: ${padName}` : 'Klavye hazır • Gamepad veya direksiyon bağlı değil.'}
@@ -1668,6 +1936,14 @@ export class MainMenu {
     });
     this.stageEl.querySelector<HTMLInputElement>('#ms-wheel-mode')!.addEventListener('change', (e) => {
       this.inputManager.setWheelMode((e.target as HTMLInputElement).checked);
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ms-radio-toggle')!.addEventListener('change', (e) => {
+      this.radioEnabled = (e.target as HTMLInputElement).checked;
+      this.callbacks.onToggleRadio(this.radioEnabled);
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ms-touch-toggle')!.addEventListener('change', (e) => {
+      this.touchEnabled = (e.target as HTMLInputElement).checked;
+      this.callbacks.onToggleTouch(this.touchEnabled);
     });
 
     this.stageEl.querySelector('#ms-reset-keys-btn')?.addEventListener('click', () => {

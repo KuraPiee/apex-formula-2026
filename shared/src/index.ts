@@ -5,6 +5,7 @@ export * from './data/circuitProfiles.js';
 export * from './physics/types.js';
 export * from './physics/damage.js';
 export * from './physics/tires.js';
+export * from './physics/setup.js';
 export * from './physics/pacejka.js';
 export * from './physics/aerodynamics.js';
 export * from './physics/powertrain.js';

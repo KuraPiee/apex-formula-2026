@@ -268,6 +268,7 @@ export class AiDriverManager {
     raceActive: boolean,
     playerPos: Vec3,
     playerProgress: number,
+    speedLimitMs = 999,
   ): void {
     if (!this.circuit || this.cars.length === 0) return;
 
@@ -320,7 +321,7 @@ export class AiDriverManager {
       if (absCurv > 0.012) {
         targetSpeed = Math.min(targetSpeed, (32.0 * diff.gripScale) / Math.sqrt(absCurv * 100));
       }
-      targetSpeed = Math.max(18, Math.min(94, targetSpeed));
+      targetSpeed = Math.max(18, Math.min(94, targetSpeed, speedLimitMs));
 
       // Strictly keep AI inside ±(roadWidth * 0.36) so they never touch walls or leave track
       const maxLat = Math.max(1.5, currentSample.roadWidth * 0.36);

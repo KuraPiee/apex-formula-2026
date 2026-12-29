@@ -25,6 +25,12 @@ import {
 } from './damage.js';
 import { computePacejkaTireForces } from './pacejka.js';
 import { createInitialPowertrainState, stepPowertrain } from './powertrain.js';
+import {
+  applySetupToSpec,
+  clampCarSetup,
+  DEFAULT_CAR_SETUP,
+  type CarSetupConfig,
+} from './setup.js';
 import { computeSuspensionForce } from './suspension.js';
 import {
   cloneTireState,
@@ -61,7 +67,9 @@ interface InternalWheelState {
 }
 
 export class VehicleController {
-  public readonly spec: CarSpec2026;
+  private readonly baseSpec: CarSpec2026;
+  public spec: CarSpec2026;
+  private setupConfig: CarSetupConfig = { ...DEFAULT_CAR_SETUP };
   public readonly body: RAPIER.RigidBody;
   private readonly world: RAPIER.World;
   private readonly wheels: [
@@ -85,7 +93,8 @@ export class VehicleController {
 
   constructor(world: RAPIER.World, options: VehicleInitOptions) {
     this.world = world;
-    this.spec = options.spec ?? CAR_SPEC_2026;
+    this.baseSpec = options.spec ?? CAR_SPEC_2026;
+    this.spec = applySetupToSpec(this.baseSpec, this.setupConfig);
     const yaw = options.yawRad ?? 0;
     const rot = quatFromYaw(yaw);
 
@@ -181,6 +190,15 @@ export class VehicleController {
 
   public getTelemetry(): CarTelemetry {
     return this.lastTelemetry;
+  }
+
+  public setSetup(setup: Partial<CarSetupConfig>): void {
+    this.setupConfig = clampCarSetup({ ...this.setupConfig, ...setup });
+    this.spec = applySetupToSpec(this.baseSpec, this.setupConfig);
+  }
+
+  public getSetup(): CarSetupConfig {
+    return { ...this.setupConfig };
   }
 
   public setWetSurface(wet: boolean): void {

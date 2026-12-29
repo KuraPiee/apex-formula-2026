@@ -11,14 +11,18 @@ import {
   buildCircuitFromGeoJson,
   projectOntoCircuit,
 } from '@apex/shared';
+import { RaceRadio } from './audio/raceRadio.js';
 import { SoundEngine } from './audio/soundEngine.js';
 import { InputManager } from './input/inputManager.js';
+import { TouchControls } from './input/touchControls.js';
 import { submitLapTime } from './net/leaderboardClient.js';
 import { MultiplayerClient } from './net/multiplayerClient.js';
 import { AiDriverManager } from './race/aiDriver.js';
+import { ChampionshipManager } from './race/championshipManager.js';
 import { PitManager } from './race/pitManager.js';
 import { RaceManager, formatLapTime } from './race/raceManager.js';
 import { ReplayRecorder } from './race/replayRecorder.js';
+import { SafetyCarManager } from './race/safetyCarManager.js';
 import { CameraController, type CameraMode } from './render/cameraController.js';
 import { EffectsManager } from './render/effectsManager.js';
 import { createPbrTextureSet } from './render/pbrTextures.js';
@@ -41,6 +45,7 @@ async function bootstrap(): Promise<void> {
   const pauseRoot = document.getElementById('pause-root')!;
   const finishRoot = document.getElementById('finish-root')!;
   const replayBarRoot = document.getElementById('replay-bar-root')!;
+  const touchRoot = document.getElementById('touch-controls-root')!;
 
   // 1. Initialize Rapier3D WASM physics engine
   await RAPIER.init();
@@ -90,8 +95,19 @@ async function bootstrap(): Promise<void> {
   const aiManager = new AiDriverManager(sceneManager.scene, pbrTextures);
   const raceManager = new RaceManager();
   const pitManager = new PitManager();
+  const safetyCarManager = new SafetyCarManager(sceneManager.scene);
+  const champManager = new ChampionshipManager();
   const replayRecorder = new ReplayRecorder();
   const mpClient = new MultiplayerClient();
+  let isChampRace = false;
+  let lastChampAwarded = false;
+  let finalLapRadioSaid = false;
+  let lowTireRadioSaid = false;
+  let damageRadioSaid = false;
+
+  const raceRadio = new RaceRadio((textTr) => {
+    hud.showRadioCaption(textTr);
+  });
 
   // Post-Race Replay state
   let inReplay = false;
@@ -222,6 +238,7 @@ async function bootstrap(): Promise<void> {
     hud.hide();
     ghostMesh.root.visible = false;
     inputManager.setInputBlocked(true);
+    touchControls.setVisible(false);
     soundEngine.setActive(false);
     cameraController.setMode('tv');
     replayBarRoot.classList.remove('hidden');
@@ -303,8 +320,13 @@ async function bootstrap(): Promise<void> {
 
     effectsManager.reset();
     pitManager.reset(activeTireCompound);
+    safetyCarManager.reset();
     trackRenderer?.setPitCrewState(false, 0);
     replayRecorder.reset();
+    finalLapRadioSaid = false;
+    lowTireRadioSaid = false;
+    damageRadioSaid = false;
+    lastChampAwarded = false;
     ghostMesh.root.visible = false;
     inReplay = false;
     replayBarRoot.classList.add('hidden');
@@ -329,6 +351,7 @@ async function bootstrap(): Promise<void> {
       replayRecorder.getDuration() > 1,
     );
     inputManager.setInputBlocked(paused);
+    touchControls.setVisible(!paused && !inReplay);
     soundEngine.setActive(!paused);
   };
 
@@ -341,8 +364,11 @@ async function bootstrap(): Promise<void> {
     hud.hide();
 
     aiManager.dispose();
+    safetyCarManager.reset();
     clearRemoteCars();
     isMpRace = false;
+    isChampRace = false;
+    touchControls.setVisible(false);
     if (trackRenderer) {
       trackRenderer.dispose();
       trackRenderer = null;
@@ -377,6 +403,11 @@ async function bootstrap(): Promise<void> {
     activeTeam = config.team;
     activeVehicleClass = config.vehicleClass;
     isMpRace = Boolean(config.isMultiplayer && mpClient.isConnected);
+    isChampRace = Boolean(config.isChampionship);
+    lastChampAwarded = false;
+    finalLapRadioSaid = false;
+    lowTireRadioSaid = false;
+    damageRadioSaid = false;
     paused = false;
     finishShown = false;
     lastTrackHintIdx = undefined;
@@ -449,6 +480,8 @@ async function bootstrap(): Promise<void> {
     rebuildPlayerVehicle(config.vehicleClass, playerSpawnSlot.position, playerSpawnSlot.yawRad);
     vehicle.setWetSurface(config.weather === 'rain');
     vehicle.setTireCompound(activeTireCompound);
+    vehicle.setSetup(config.setup ?? mainMenu.getSetupForCircuit(config.circuitId));
+    safetyCarManager.reset();
 
     raceManager.startSession(
       circuit,
@@ -469,6 +502,7 @@ async function bootstrap(): Promise<void> {
 
     inputManager.resetInputs();
     inputManager.setInputBlocked(false);
+    touchControls.setVisible(true);
     cameraController.setMode('chase');
     appMode = 'playing';
   };
@@ -516,6 +550,19 @@ async function bootstrap(): Promise<void> {
     onTogglePause: togglePause,
   });
 
+  const touchControls = new TouchControls(touchRoot, inputManager, {
+    onToggleAero: () => inputManager.toggleAeroMode(),
+    onPitRequest: triggerPitRequest,
+    onCycleCamera: () => cameraController.cycleMode(),
+  });
+  touchControls.setVisible(false);
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.code === 'KeyL' && appMode === 'playing' && !inReplay && !inputManager.isRebindingActive()) {
+      hud.toggleTelemetryGraph();
+    }
+  });
+
   const hud = new DrivingHud(
     hudRoot,
     inputManager,
@@ -552,6 +599,7 @@ async function bootstrap(): Promise<void> {
     finishRoot,
     inputManager,
     mpClient,
+    champManager,
     {
       onSelectVehicleClass: (classId) => {
         activeVehicleClass = classId;
@@ -567,12 +615,18 @@ async function bootstrap(): Promise<void> {
         activeTireCompound = compound;
         carMesh.setTireCompound(compound);
       },
+      onChangeSetup: (setup) => {
+        vehicle.setSetup(setup);
+      },
       onSelectQuality: (quality) => sceneManager.setQuality(quality),
       onChangeVolume: (vol) => {
         soundEngine.unlock();
         soundEngine.setVolume(vol);
+        raceRadio.setVolume(vol);
         hud.syncVolume(vol, soundEngine.isMuted());
       },
+      onToggleRadio: (enabled) => raceRadio.setEnabled(enabled),
+      onToggleTouch: (enabled) => touchControls.setEnabled(enabled),
       onStartRace: startRace,
       onResume: () => {
         if (paused) togglePause();
@@ -584,6 +638,7 @@ async function bootstrap(): Promise<void> {
     activeTeam,
     sceneManager.getQuality(),
     soundEngine.getVolume(),
+    touchControls.isEnabled(),
   );
 
   // Launch simultaneously when host starts online race
@@ -748,14 +803,69 @@ async function bootstrap(): Promise<void> {
 
     const telemetry = vehicle.getTelemetry();
 
-    // Update AI rivals smoothly every render frame before computing live standings
+    // Update Safety Car & AI rivals smoothly every render frame before live standings
+    const prevSnap = raceManager.getLastSnapshot();
+    const scSnap = safetyCarManager.update(
+      paused ? 0 : frameDt,
+      activeCircuit,
+      (msg) => raceRadio.say('safety_car', msg, 12),
+    );
     if (!paused) {
-      const prevPlayerProgress = raceManager.getLastSnapshot()?.playerProgress ?? 0;
-      aiManager.update(frameDt, raceManager.isAiActive(), telemetry.position, prevPlayerProgress);
+      aiManager.update(
+        frameDt,
+        raceManager.isAiActive(),
+        telemetry.position,
+        prevSnap?.playerProgress ?? 0,
+        scSnap.speedLimitMs,
+      );
     }
 
     const aiSnapshots = aiManager.getStandingsSnapshots();
     const raceSnap = raceManager.update(paused ? 0 : frameDt, telemetry, aiSnapshots);
+
+    // Trigger Safety Car on major crashes during Race mode
+    if (
+      !paused &&
+      raceSnap.mode === 'race' &&
+      (raceSnap.phase === 'racing' || raceSnap.phase === 'lights_out') &&
+      (telemetry.damage.lastImpactG > 20 ||
+        telemetry.damage.frontWingDetached ||
+        telemetry.damage.rearWingDetached ||
+        telemetry.damage.wheelDetached.some(Boolean))
+    ) {
+      safetyCarManager.tryDeploy(
+        activeCircuit,
+        raceSnap.currentLap,
+        raceSnap.playerS,
+        (msg) => raceRadio.say('safety_car_deploy', msg, 18),
+      );
+    }
+
+    // Race Engineer Radio contextual callouts
+    if (!paused) {
+      if (
+        (telemetry.damage.frontWingDetached ||
+          telemetry.damage.rearWingDetached ||
+          telemetry.damage.wheelDetached.some(Boolean)) &&
+        !damageRadioSaid
+      ) {
+        damageRadioSaid = true;
+        raceRadio.say('damage', 'Araçta ağır hasar var! Onarım için pite gel veya R tuşuna bas.', 15);
+      }
+      if (telemetry.tireState.avgWear < 0.35 && !lowTireRadioSaid) {
+        lowTireRadioSaid = true;
+        raceRadio.say('tire_wear', 'Lastikler bitmek üzere. Bu tur pite girip değiştirebilirsin.', 25);
+      }
+      if (
+        raceSnap.mode === 'race' &&
+        raceSnap.currentLap === raceSnap.totalLaps &&
+        raceSnap.totalLaps > 1 &&
+        !finalLapRadioSaid
+      ) {
+        finalLapRadioSaid = true;
+        raceRadio.say('final_lap', 'Son tur! Her şeyini ortaya koy!', 40);
+      }
+    }
     const pitSnap = pitManager.update(
       paused ? 0 : frameDt,
       activeCircuit,
@@ -805,6 +915,7 @@ async function bootstrap(): Promise<void> {
       }
       if (raceSnap.greenLightOn && !prevGreenLightOn && raceSnap.mode === 'race') {
         soundEngine.playStartBeep(true);
+        raceRadio.say('start', 'Işıklar söndü! İyi bir kalkış, temiz bir ilk viraj!', 20);
       }
       prevLitRedLights = raceSnap.litRedLights;
       prevGreenLightOn = raceSnap.greenLightOn;
@@ -911,10 +1022,16 @@ async function bootstrap(): Promise<void> {
 
     sceneManager.render();
 
-    // Check race finish modal
+    // Check race finish modal & award Championship points
     if (raceSnap.phase === 'finished' && !finishShown && activeCircuit) {
       finishShown = true;
       inputManager.setInputBlocked(true);
+      touchControls.setVisible(false);
+      if (isChampRace && !lastChampAwarded) {
+        lastChampAwarded = true;
+        champManager.recordRoundResult(raceSnap.standings);
+      }
+      raceRadio.say('finish', `Dama bayrağı! Yarışı ${raceSnap.playerPosition}. sırada tamamladın.`, 30);
       mainMenu.showFinishSummary(
         activeCircuit.name,
         raceSnap.standings,
@@ -933,6 +1050,7 @@ async function bootstrap(): Promise<void> {
         raceSnap,
         aiManager.getStandingsSnapshots(),
         pitSnap,
+        scSnap,
       );
     }
   };

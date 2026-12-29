@@ -16,6 +16,7 @@ import {
   formatLapTime,
   formatSectorTime,
 } from '../race/raceManager.js';
+import type { SafetyCarSnapshot } from '../race/safetyCarManager.js';
 import type { GraphicsQuality } from '../render/sceneManager.js';
 
 export interface DrivingHudCallbacks {
@@ -130,6 +131,16 @@ export class DrivingHud {
   private pitTimerEl!: HTMLElement;
   private pitSubEl!: HTMLElement;
 
+  // Live Telemetry Graph & Race Radio Toast
+  private telGraphPanelEl!: HTMLElement;
+  private telGraphCanvas!: HTMLCanvasElement;
+  private telGraphCtx!: CanvasRenderingContext2D;
+  private telGraphVisible = false;
+  private readonly telHistory: Array<{ speed: number; throttle: number; brake: number }> = [];
+  private radioToastEl!: HTMLElement;
+  private radioToastTextEl!: HTMLElement;
+  private radioHideTimer: number | null = null;
+
   // Authentic SVG Tachometer Dial
   private rpmArcEl!: SVGPathElement;
   private throttleArcEl!: SVGPathElement;
@@ -182,6 +193,22 @@ export class DrivingHud {
     // Volume controls live cleanly in ESC Pause Menu & Main Menu Settings
   }
 
+  public toggleTelemetryGraph(): boolean {
+    this.telGraphVisible = !this.telGraphVisible;
+    this.telGraphPanelEl.classList.toggle('hidden', !this.telGraphVisible);
+    return this.telGraphVisible;
+  }
+
+  public showRadioCaption(textTr: string): void {
+    this.radioToastTextEl.textContent = `"${textTr}"`;
+    this.radioToastEl.classList.remove('hidden');
+    if (this.radioHideTimer !== null) window.clearTimeout(this.radioHideTimer);
+    this.radioHideTimer = window.setTimeout(() => {
+      this.radioToastEl.classList.add('hidden');
+      this.radioHideTimer = null;
+    }, 4500);
+  }
+
   private buildDom(): void {
     const podsMarkup = Array.from(
       { length: 5 },
@@ -228,6 +255,21 @@ export class DrivingHud {
         <div class="pit-stop-title" id="hud-pit-title">PİT STOP</div>
         <div class="pit-stop-timer" id="hud-pit-timer">0.0 sn</div>
         <div class="pit-stop-sub" id="hud-pit-sub">LASTİK DEĞİŞİMİ</div>
+      </div>
+
+      <!-- Race Engineer Radio Broadcast Caption -->
+      <div class="radio-toast hidden" id="hud-radio-toast">
+        <div class="radio-toast-head">📡 MÜHENDİS</div>
+        <div class="radio-toast-text" id="hud-radio-text"></div>
+      </div>
+
+      <!-- Toggleable Live Telemetry Scrolling Graph (L) -->
+      <div class="telemetry-graph-panel hidden" id="hud-tel-graph-panel">
+        <div class="tel-graph-head">
+          <span>Canlı Telemetri [L]</span>
+          <span><span style="color:#fff;">HIZ</span> · <span style="color:#22c55e;">GAZ</span> · <span style="color:#e10600;">FREN</span></span>
+        </div>
+        <canvas class="tel-graph-canvas" id="hud-tel-graph-canvas" width="284" height="62"></canvas>
       </div>
 
       <!-- Top-Left Broadcast Timing Tower -->
@@ -305,6 +347,7 @@ export class DrivingHud {
           <button class="assist-pill active" id="hud-tc-pill"><span>TC</span></button>
           <button class="assist-pill active" id="hud-abs-pill"><span>ABS</span></button>
           <button class="assist-pill active" id="hud-shift-pill"><span>OTO</span></button>
+          <button class="assist-pill" id="hud-tel-pill" title="Telemetri Grafiği (L)"><span>[L] GRAF</span></button>
           <div class="assist-pill static" id="hud-bias-pill"><span>BB %57</span></div>
         </div>
       </div>
@@ -416,6 +459,11 @@ export class DrivingHud {
     this.pitTitleEl = this.root.querySelector('#hud-pit-title')!;
     this.pitTimerEl = this.root.querySelector('#hud-pit-timer')!;
     this.pitSubEl = this.root.querySelector('#hud-pit-sub')!;
+    this.telGraphPanelEl = this.root.querySelector('#hud-tel-graph-panel')!;
+    this.telGraphCanvas = this.root.querySelector('#hud-tel-graph-canvas')!;
+    this.telGraphCtx = this.telGraphCanvas.getContext('2d')!;
+    this.radioToastEl = this.root.querySelector('#hud-radio-toast')!;
+    this.radioToastTextEl = this.root.querySelector('#hud-radio-text')!;
 
     this.rpmArcEl = this.root.querySelector('#hud-rpm-arc')!;
     this.throttleArcEl = this.root.querySelector('#hud-throttle-arc')!;
@@ -440,6 +488,10 @@ export class DrivingHud {
     this.shiftBtnEl.addEventListener('click', () => this.inputManager.toggleAutoShift());
     this.nextTireBtnEl.addEventListener('click', () => this.callbacks.onCycleNextTire());
     this.pitBtnEl.addEventListener('click', () => this.callbacks.onPitRequest());
+    this.root.querySelector('#hud-tel-pill')?.addEventListener('click', () => {
+      const on = this.toggleTelemetryGraph();
+      this.root.querySelector('#hud-tel-pill')?.classList.toggle('active', on);
+    });
   }
 
   public update(
@@ -449,6 +501,7 @@ export class DrivingHud {
     race?: RaceSnapshot | null,
     aiCars?: readonly AiStandingSnapshot[],
     pit?: PitSnapshot | null,
+    safetyCar?: SafetyCarSnapshot | null,
   ): void {
     this.fpsEl.textContent = `${Math.round(fps)} FPS`;
 
@@ -596,9 +649,51 @@ export class DrivingHud {
 
     // Timing Tower, Start Lights & Floating Vector Mini-Map
     if (race) {
-      this.updateRaceTower(race);
+      this.updateRaceTower(race, safetyCar);
     }
+    this.drawTelemetryGraph(t);
     this.drawMiniMap(t, race?.playerTeamColor ?? '#e10600', aiCars ?? []);
+  }
+
+  private drawTelemetryGraph(t: CarTelemetry): void {
+    this.telHistory.push({
+      speed: Math.min(1, t.speedKmh / 350),
+      throttle: Math.max(0, Math.min(1, t.throttle)),
+      brake: Math.max(0, Math.min(1, t.brake)),
+    });
+    if (this.telHistory.length > 142) this.telHistory.shift();
+    if (!this.telGraphVisible) return;
+
+    const ctx = this.telGraphCtx;
+    const w = this.telGraphCanvas.width;
+    const h = this.telGraphCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle grid lines
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5);
+    ctx.lineTo(w, h * 0.5);
+    ctx.stroke();
+
+    const drawCurve = (key: 'speed' | 'throttle' | 'brake', color: string): void => {
+      if (this.telHistory.length < 2) return;
+      ctx.beginPath();
+      for (let i = 0; i < this.telHistory.length; i++) {
+        const x = (i / 141) * w;
+        const y = h - 4 - this.telHistory[i][key] * (h - 8);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = key === 'speed' ? 1.8 : 1.5;
+      ctx.stroke();
+    };
+
+    drawCurve('throttle', '#22c55e');
+    drawCurve('brake', '#e10600');
+    drawCurve('speed', '#ffffff');
   }
 
   private updateDamage(d: DamageState): void {
@@ -636,7 +731,7 @@ export class DrivingHud {
     }
   }
 
-  private updateRaceTower(race: RaceSnapshot): void {
+  private updateRaceTower(race: RaceSnapshot, safetyCar?: SafetyCarSnapshot | null): void {
     // 5-red-light start gantry
     const showGantry = race.phase === 'countdown' || race.greenLightOn;
     this.gantryEl.classList.toggle('hidden', !showGantry);
@@ -655,8 +750,11 @@ export class DrivingHud {
       this.gantryLabelEl.style.color = race.greenLightOn ? '#4ade80' : '#f8fafc';
     }
 
-    // Broadcast alerts & FIA Stewards banner
+    // Broadcast alerts & FIA Stewards banner & Safety Car
     const alerts: string[] = [];
+    if (safetyCar?.bannerText) {
+      alerts.push(`<div class="safety-car-banner"><span>${safetyCar.bannerText}</span></div>`);
+    }
     if (race.jumpStartWarning && race.phase === 'countdown') {
       alerts.push(`<div class="alert-banner steward-warning"><span>ERKEN GAZ — STARTI BEKLE!</span></div>`);
     }
