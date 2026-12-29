@@ -3,18 +3,17 @@ FROM node:22-alpine
 
 WORKDIR /app
 
-# Bağımlılıkları yükle (TypeScript ve @types paketleri dahil)
+# Bağımlılıkları yükle (NODE_ENV=production olsa bile TypeScript ve @types paketleri dahil)
 COPY package.json ./
-RUN npm install
+RUN npm install --include=dev
 
 # Kaynak dosyalarını kopyala, derle ve dev bağımlılıklarını temizle
 COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-# Çalışma zamanı ayarları
+# Çalışma zamanı ayarları (Render kendi PORT değerini otomatik enjekte eder)
 ENV NODE_ENV=production
-ENV PORT=2567
 
 EXPOSE 2567
 
