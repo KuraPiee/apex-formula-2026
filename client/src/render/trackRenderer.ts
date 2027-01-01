@@ -405,6 +405,7 @@ export class TrackRenderer {
     this.buildBrakingBoards();
     this.buildGrandstandsAndSpectators(spatial);
     this.buildCornerTireWalls();
+    this.buildInstancedCornerProps(spatial);
     this.buildFloodlights(spatial);
     this.buildBiomeScenery(spatial);
     this.buildIconicLandmarks(spatial);
@@ -744,16 +745,52 @@ export class TrackRenderer {
     const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) + 1800;
     const biome = this.circuit.profile.biome;
 
-    // Ground plane sitting slightly below minY so uphill/downhill track never clips through
+    // Ground plane sitting slightly below minY with displaced rolling hills outside safe circuit perimeter
     const groundY = b.minY - 0.8;
-    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(span, span));
+    const groundGeo = this.trackGeo(
+      biome !== 'coastal'
+        ? new THREE.PlaneGeometry(span, span, 72, 72)
+        : new THREE.PlaneGeometry(span, span),
+    );
     groundGeo.rotateX(-Math.PI * 0.5);
+
+    if (biome !== 'coastal') {
+      const posAttr = groundGeo.getAttribute('position') as THREE.BufferAttribute;
+      const halfBoxX = (b.maxX - b.minX) * 0.5 + 32;
+      const halfBoxZ = (b.maxZ - b.minZ) * 0.5 + 32;
+      for (let i = 0; i < posAttr.count; i++) {
+        const lx = posAttr.getX(i);
+        const lz = posAttr.getZ(i);
+        const dx = Math.max(0, Math.abs(lx) - halfBoxX);
+        const dz = Math.max(0, Math.abs(lz) - halfBoxZ);
+        const distOutside = Math.hypot(dx, dz);
+        if (distOutside > 45) {
+          const t = Math.min(1, Math.max(0, (distOutside - 45) / (220 - 45)));
+          const blend = t * t * (3 - 2 * t);
+          const wx = cx + lx;
+          const wz = cz + lz;
+          const height =
+            (Math.sin(wx * 0.008) * Math.cos(wz * 0.007) * 16 +
+              Math.sin(wx * 0.021 + wz * 0.017) * 6 +
+              Math.cos(wx * 0.045 - wz * 0.038) * 2.2) *
+            blend;
+          posAttr.setY(i, Math.max(-1.8, height));
+        }
+      }
+      groundGeo.computeVertexNormals();
+      const uvAttr = groundGeo.getAttribute('uv');
+      if (uvAttr) groundGeo.setAttribute('uv2', uvAttr);
+    }
 
     if (biome === 'desert') {
       this.groundMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: '#b89464',
           map: this.textures.gravelMap,
+          normalMap: this.textures.gravelNormal,
+          normalScale: new THREE.Vector2(0.85, 0.85),
+          aoMap: this.textures.gravelAo,
+          aoMapIntensity: 0.5,
           roughness: 0.94,
           metalness: 0.02,
         }),
@@ -762,6 +799,10 @@ export class TrackRenderer {
       this.groundMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: '#2d333d',
+          normalMap: this.textures.asphaltNormal,
+          normalScale: new THREE.Vector2(0.45, 0.45),
+          aoMap: this.textures.asphaltAo,
+          aoMapIntensity: 0.35,
           roughness: 0.92,
           metalness: 0.08,
         }),
@@ -771,6 +812,10 @@ export class TrackRenderer {
         new THREE.MeshStandardMaterial({
           color: '#34523a',
           map: this.textures.grassMap,
+          normalMap: this.textures.grassNormal,
+          normalScale: new THREE.Vector2(0.75, 0.75),
+          aoMap: this.textures.grassAo,
+          aoMapIntensity: 0.5,
           roughness: 0.92,
           metalness: 0.02,
         }),
@@ -780,6 +825,10 @@ export class TrackRenderer {
         new THREE.MeshStandardMaterial({
           color: biome === 'mountain' ? '#324d31' : '#3d6334',
           map: this.textures.grassMap,
+          normalMap: this.textures.grassNormal,
+          normalScale: new THREE.Vector2(0.8, 0.8),
+          aoMap: this.textures.grassAo,
+          aoMapIntensity: 0.5,
           roughness: 0.93,
           metalness: 0.02,
         }),
@@ -893,15 +942,20 @@ export class TrackRenderer {
     const roadGeo = this.trackGeo(new THREE.BufferGeometry());
     roadGeo.setAttribute('position', new THREE.BufferAttribute(roadVerts, 3));
     roadGeo.setAttribute('uv', new THREE.BufferAttribute(roadUvs, 2));
+    roadGeo.setAttribute('uv2', new THREE.BufferAttribute(roadUvs, 2));
     roadGeo.setIndex(new THREE.BufferAttribute(roadIdx, 1));
     roadGeo.computeVertexNormals();
 
     this.roadMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
         map: this.textures.asphaltMap,
+        normalMap: this.textures.asphaltNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
         bumpMap: this.textures.asphaltBump,
         bumpScale: 0.03,
         roughnessMap: this.textures.asphaltRough,
+        aoMap: this.textures.asphaltAo,
+        aoMapIntensity: 0.45,
         roughness: 0.88,
         metalness: 0.06,
         clearcoat: 0.0,
@@ -920,6 +974,12 @@ export class TrackRenderer {
     this.runoffMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: isStreet ? this.textures.asphaltMap : this.textures.gravelMap,
+        normalMap: isStreet ? this.textures.asphaltNormal : this.textures.gravelNormal,
+        normalScale: new THREE.Vector2(0.95, 0.95),
+        bumpMap: isStreet ? this.textures.asphaltBump : this.textures.gravelDisp,
+        bumpScale: isStreet ? 0.025 : 0.06,
+        aoMap: isStreet ? this.textures.asphaltAo : this.textures.gravelAo,
+        aoMapIntensity: 0.55,
         color: isStreet ? '#48505c' : isDesert ? '#c9a675' : '#9c9284',
         roughness: isStreet ? 0.85 : 0.96,
         metalness: 0.02,
@@ -975,6 +1035,7 @@ export class TrackRenderer {
       const geo = this.trackGeo(new THREE.BufferGeometry());
       geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setAttribute('uv2', new THREE.BufferAttribute(uvs, 2));
       geo.setIndex(new THREE.BufferAttribute(idx, 1));
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, this.runoffMat);
@@ -1039,6 +1100,10 @@ export class TrackRenderer {
     const kerbMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.textures.kerbMap,
+        normalMap: this.textures.kerbNormal,
+        normalScale: new THREE.Vector2(1.1, 1.1),
+        aoMap: this.textures.kerbAo,
+        aoMapIntensity: 0.55,
         roughness: 0.68,
         metalness: 0.04,
       }),
@@ -1113,6 +1178,7 @@ export class TrackRenderer {
         const geo = this.trackGeo(new THREE.BufferGeometry());
         geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
         geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        geo.setAttribute('uv2', new THREE.BufferAttribute(uvs, 2));
         geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
         geo.computeVertexNormals();
         const mesh = new THREE.Mesh(geo, kerbMat);
@@ -3511,6 +3577,182 @@ export class TrackRenderer {
         this.startRedMats[i].color.set(lit ? '#ff3333' : '#2b0a0d');
         this.startGreenMats[i].emissiveIntensity = 0.0;
         this.startGreenMats[i].color.set('#062619');
+      }
+    }
+  }
+
+  /**
+   * Builds instanced 3D corner tire stacks (with ribbed normal maps), broadcast/marshal towers,
+   * and displaced low-poly trackside shrub/grass clumps — all strictly clear of track & pit lane.
+   */
+  private buildInstancedCornerProps(spatial: SpatialTrackCheck): void {
+    const samples = this.circuit.samples;
+    const n = samples.length;
+    const biome = this.circuit.profile.biome;
+    const dummy = new THREE.Object3D();
+
+    // 1. Instanced 3D Tire Barrier Stacks on high-curvature outer corners
+    const tireMats: THREE.Matrix4[] = [];
+    for (let i = 0; i < n; i += 2) {
+      const s = samples[i];
+      if (Math.abs(s.curvature) < 0.0065) continue;
+      const outerSide: -1 | 1 = s.curvature > 0 ? -1 : 1;
+      const dist = s.roadWidth * 0.5 + this.getSafeRunoff(i, outerSide) + 2.4;
+      const tx = s.pos.x + s.right.x * outerSide * dist;
+      const tz = s.pos.z + s.right.z * outerSide * dist;
+      if (!isClearOfTrack(spatial, tx, tz, 1.3)) continue;
+      const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+      dummy.position.set(tx, s.pos.y + 0.55, tz);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      tireMats.push(dummy.matrix.clone());
+    }
+
+    if (tireMats.length > 0) {
+      const stackGeo = this.trackGeo(new THREE.CylinderGeometry(0.42, 0.44, 1.15, 14, 1));
+      const stackMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: this.textures.tireStackMap,
+          normalMap: this.textures.tireStackNormal,
+          normalScale: new THREE.Vector2(1.25, 1.25),
+          roughness: 0.88,
+          metalness: 0.08,
+        }),
+      );
+      const stacks = new THREE.InstancedMesh(stackGeo, stackMat, tireMats.length);
+      stacks.castShadow = true;
+      stacks.receiveShadow = true;
+      for (let k = 0; k < tireMats.length; k++) {
+        stacks.setMatrixAt(k, tireMats[k]);
+      }
+      stacks.instanceMatrix.needsUpdate = true;
+      this.group.add(stacks);
+    }
+
+    // 2. Instanced 3D Broadcast / Marshal Towers (~14–18 scenic intervals)
+    const towerCountTarget = 16;
+    const step = Math.max(10, Math.floor(n / towerCountTarget));
+    const towerPlacements: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+    for (let i = Math.floor(step * 0.5); i < n; i += step) {
+      const s = samples[i];
+      const side: -1 | 1 = (towerPlacements.length % 2 === 0 ? 1 : -1);
+      const dist = s.roadWidth * 0.5 + this.getSafeRunoff(i, side) + 8.5;
+      const tx = s.pos.x + s.right.x * side * dist;
+      const tz = s.pos.z + s.right.z * side * dist;
+      if (!isClearOfTrack(spatial, tx, tz, 4.0)) continue;
+      const yaw = Math.atan2(-s.right.x * side, -s.right.z * side);
+      towerPlacements.push({ x: tx, y: s.pos.y, z: tz, yaw });
+    }
+
+    if (towerPlacements.length > 0) {
+      const frameGeo = this.trackGeo(new THREE.BoxGeometry(1.6, 5.4, 1.6));
+      const frameMat = this.trackMat(
+        new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.55, metalness: 0.72 }),
+      );
+      const canopyGeo = this.trackGeo(new THREE.BoxGeometry(3.2, 0.35, 2.8));
+      const canopyMat = this.trackMat(
+        new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45, metalness: 0.25 }),
+      );
+      const camGeo = this.trackGeo(new THREE.BoxGeometry(0.95, 0.65, 1.25));
+      const camMat = this.trackMat(
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35, metalness: 0.35 }),
+      );
+
+      const frames = new THREE.InstancedMesh(frameGeo, frameMat, towerPlacements.length);
+      const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, towerPlacements.length);
+      const cams = new THREE.InstancedMesh(camGeo, camMat, towerPlacements.length);
+      frames.castShadow = true;
+      frames.receiveShadow = true;
+      canopies.castShadow = true;
+      cams.castShadow = true;
+
+      for (let k = 0; k < towerPlacements.length; k++) {
+        const tp = towerPlacements[k];
+        dummy.rotation.set(0, tp.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+
+        dummy.position.set(tp.x, tp.y + 2.7, tp.z);
+        dummy.updateMatrix();
+        frames.setMatrixAt(k, dummy.matrix);
+
+        dummy.position.set(tp.x, tp.y + 6.9, tp.z);
+        dummy.updateMatrix();
+        canopies.setMatrixAt(k, dummy.matrix);
+
+        dummy.position.set(tp.x, tp.y + 5.75, tp.z);
+        dummy.updateMatrix();
+        cams.setMatrixAt(k, dummy.matrix);
+      }
+      frames.instanceMatrix.needsUpdate = true;
+      canopies.instanceMatrix.needsUpdate = true;
+      cams.instanceMatrix.needsUpdate = true;
+      this.group.add(frames, canopies, cams);
+    }
+
+    // 3. Instanced 3D Displaced Trackside Shrub / Grass Clumps (non-city, non-desert)
+    if (biome !== 'city' && biome !== 'desert') {
+      const shrubPlacements: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number; color: string }> = [];
+      const palette =
+        biome === 'mountain'
+          ? ['#294a29', '#315830', '#3d6833', '#496e35']
+          : ['#345f2c', '#3d6e30', '#4a7a36', '#557d3b'];
+
+      for (let i = 0; i < n; i += 3) {
+        const s = samples[i];
+        const side: -1 | 1 = i % 2 === 0 ? 1 : -1;
+        const offset = s.roadWidth * 0.5 + this.getSafeRunoff(i, side) + 5.5 + ((i * 7) % 14);
+        const sxPos = s.pos.x + s.right.x * side * offset;
+        const szPos = s.pos.z + s.right.z * side * offset;
+        if (!isClearOfTrack(spatial, sxPos, szPos, 2.2)) continue;
+        shrubPlacements.push({
+          x: sxPos,
+          y: s.pos.y - 0.15,
+          z: szPos,
+          sx: 0.9 + ((i * 13) % 10) * 0.12,
+          sy: 0.65 + ((i * 5) % 8) * 0.08,
+          sz: 0.9 + ((i * 17) % 10) * 0.12,
+          yaw: ((i * 31) % 360) * (Math.PI / 180),
+          color: palette[i % palette.length],
+        });
+      }
+
+      if (shrubPlacements.length > 0) {
+        const shrubGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.95, 1));
+        const sp = shrubGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let vi = 0; vi < sp.count; vi++) {
+          const x = sp.getX(vi);
+          const y = sp.getY(vi);
+          const z = sp.getZ(vi);
+          const wobble = 1 + 0.22 * Math.sin(x * 3.7 + y * 4.1) * Math.cos(z * 3.3);
+          sp.setXYZ(vi, x * wobble, Math.max(-0.25, y * wobble), z * wobble);
+        }
+        shrubGeo.computeVertexNormals();
+
+        const shrubMat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: '#ffffff',
+            roughness: 0.92,
+            metalness: 0.02,
+          }),
+        );
+        const shrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubPlacements.length);
+        shrubs.castShadow = true;
+        shrubs.receiveShadow = true;
+        const colTmp = new THREE.Color();
+        for (let k = 0; k < shrubPlacements.length; k++) {
+          const p = shrubPlacements[k];
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(0, p.yaw, 0);
+          dummy.scale.set(p.sx, p.sy, p.sz);
+          dummy.updateMatrix();
+          shrubs.setMatrixAt(k, dummy.matrix);
+          colTmp.set(p.color);
+          shrubs.setColorAt(k, colTmp);
+        }
+        shrubs.instanceMatrix.needsUpdate = true;
+        if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
+        this.group.add(shrubs);
       }
     }
   }

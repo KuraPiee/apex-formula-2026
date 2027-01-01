@@ -1193,6 +1193,8 @@ export class ProceduralCarMesh {
     const carbonMat = new THREE.MeshStandardMaterial({
       color: '#1b2029',
       map: carbonMap,
+      normalMap: pbr?.carbonNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       bumpMap: carbonBump,
       bumpScale: 0.005,
       roughness: 0.34,
@@ -1202,6 +1204,8 @@ export class ProceduralCarMesh {
     const doubleCarbonMat = new THREE.MeshStandardMaterial({
       color: '#1b2029',
       map: carbonMap,
+      normalMap: pbr?.carbonNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       bumpMap: carbonBump,
       bumpScale: 0.0045,
       roughness: 0.34,

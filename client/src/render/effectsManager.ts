@@ -4,7 +4,29 @@ import type { WeatherPreset } from './sceneManager.js';
 
 export type { DamagePart };
 
-interface Particle {
+interface SmokeParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  vrz: number;
+  r: number;
+  g: number;
+  b: number;
+  seed: number;
+  life: number;
+  maxLife: number;
+  scale: number;
+}
+
+interface SparkParticle {
   x: number;
   y: number;
   z: number;
@@ -38,59 +60,25 @@ interface DebrisPiece {
   groundY: number;
 }
 
-function createSoftSmokeTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
-
-  // Layered soft wispy smoke lobes for organic translucent cloud look
-  const lobes = [
-    [0.5, 0.5, 0.44, 0.42],
-    [0.36, 0.46, 0.28, 0.26],
-    [0.64, 0.52, 0.29, 0.25],
-    [0.48, 0.36, 0.25, 0.2],
-    [0.54, 0.64, 0.24, 0.18],
-  ];
-  for (const [lx, ly, lr, alpha] of lobes) {
-    const cx = lx * size;
-    const cy = ly * size;
-    const r = lr * size;
-    const grad = ctx.createRadialGradient(cx, cy, r * 0.05, cx, cy, r);
-    grad.addColorStop(0.0, `rgba(235,240,246,${alpha})`);
-    grad.addColorStop(0.5, `rgba(218,225,234,${alpha * 0.48})`);
-    grad.addColorStop(1.0, 'rgba(205,214,225,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 export class EffectsManager {
   private readonly scene: THREE.Scene;
-  private readonly smokeGroup: THREE.Group;
-  private readonly smokeSprites: THREE.Sprite[] = [];
-  private readonly smokeTex: THREE.CanvasTexture;
+  private readonly smokeMesh: THREE.InstancedMesh;
   private readonly sparkMesh: THREE.InstancedMesh;
   private readonly rainPoints: THREE.Points;
   private readonly rainPositions: Float32Array;
-  private readonly smokeParticles: Particle[] = [];
-  private readonly sparkParticles: Particle[] = [];
+  private readonly smokeParticles: SmokeParticle[] = [];
+  private readonly sparkParticles: SparkParticle[] = [];
   private readonly dummy = new THREE.Object3D();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpVec = new THREE.Vector3();
-  private readonly maxSmoke = 54;
-  private readonly maxSparks = 80;
+  private readonly tmpColor = new THREE.Color();
+  private readonly maxSmoke = 420;
+  private readonly maxSparks = 110;
   private readonly rainCount = 1100;
   private rainEnabled = false;
   private smokeCursor = 0;
   private sparkCursor = 0;
+  private simTime = 0;
 
   // Crash debris system
   private readonly debrisGroup: THREE.Group;
@@ -106,7 +94,7 @@ export class EffectsManager {
   private readonly nutMat: THREE.MeshStandardMaterial;
   private lastKnownGroundY = 0;
 
-  // 3D exhaust backfire flames (blue-hot inner core + orange outer jet + flicker light)
+  // 3D exhaust backfire flames (HDR blue-hot inner core + HDR orange outer jet + flicker light)
   private readonly flameGroup: THREE.Group;
   private readonly flameOuterMat: THREE.MeshBasicMaterial;
   private readonly flameInnerMat: THREE.MeshBasicMaterial;
@@ -122,34 +110,42 @@ export class EffectsManager {
   constructor(scene: THREE.Scene) {
     this.scene = scene;
 
-    // 1. Soft wispy camera-facing tire smoke / wet spray sprites
-    this.smokeTex = createSoftSmokeTexture();
-    this.smokeGroup = new THREE.Group();
-    this.smokeGroup.name = 'TireSmokeGroup';
-    scene.add(this.smokeGroup);
+    // 1. Voxel Micro-Cube Volumetric Computed Smoke Particle System (single InstancedMesh)
+    const smokeGeo = new THREE.BoxGeometry(1, 1, 1);
+    const smokeMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.92,
+      metalness: 0.02,
+      transparent: true,
+      opacity: 0.82,
+    });
+    this.smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, this.maxSmoke);
+    this.smokeMesh.name = 'MicroCubeSmokeSystem';
+    this.smokeMesh.castShadow = true;
+    this.smokeMesh.receiveShadow = true;
+    this.smokeMesh.frustumCulled = false;
+    this.smokeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.smokeMesh.count = 0;
+    // Initialize instanceColor buffer
+    this.tmpColor.setRGB(0.9, 0.92, 0.94);
     for (let i = 0; i < this.maxSmoke; i++) {
-      const mat = new THREE.SpriteMaterial({
-        map: this.smokeTex,
-        color: '#e6edf5',
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      const sprite = new THREE.Sprite(mat);
-      sprite.visible = false;
-      this.smokeGroup.add(sprite);
-      this.smokeSprites.push(sprite);
+      this.smokeMesh.setColorAt(i, this.tmpColor);
     }
+    if (this.smokeMesh.instanceColor) {
+      this.smokeMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    scene.add(this.smokeMesh);
 
-    // 2. Titanium floor sparks
-    const sparkGeo = new THREE.BoxGeometry(0.045, 0.035, 0.48);
+    // 2. HDR Titanium Floor Sparks (bloom cleanly under UnrealBloomPass)
+    const sparkGeo = new THREE.BoxGeometry(0.045, 0.035, 0.52);
     const sparkMat = new THREE.MeshBasicMaterial({
-      color: '#ffcb52',
+      color: new THREE.Color(2.6, 1.5, 0.35),
       transparent: true,
       opacity: 0.98,
     });
     this.sparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, this.maxSparks);
     this.sparkMesh.frustumCulled = false;
+    this.sparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.sparkMesh.count = 0;
     scene.add(this.sparkMesh);
 
@@ -203,13 +199,33 @@ export class EffectsManager {
     this.nutMat = new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.3, metalness: 0.8 });
 
     for (let i = 0; i < this.maxSmoke; i++) {
-      this.smokeParticles.push({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, scale: 1 });
+      this.smokeParticles.push({
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        vrx: 0,
+        vry: 0,
+        vrz: 0,
+        r: 0.9,
+        g: 0.92,
+        b: 0.94,
+        seed: i * 1.37,
+        life: 0,
+        maxLife: 1,
+        scale: 0.14,
+      });
     }
     for (let i = 0; i < this.maxSparks; i++) {
       this.sparkParticles.push({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, scale: 1 });
     }
 
-    // 5. 3D Exhaust Backfire Flames (blue-hot core + orange-gold outer cone + flicker light)
+    // 5. HDR 3D Exhaust Backfire Flames (blue-hot core + orange-gold outer cone + flicker light)
     this.flameGroup = new THREE.Group();
     this.flameGroup.name = 'ExhaustBackfireFlames';
     this.flameGroup.visible = false;
@@ -224,7 +240,7 @@ export class EffectsManager {
     this.flameGeoInner.translate(0, 0, 0.26);
 
     this.flameOuterMat = new THREE.MeshBasicMaterial({
-      color: '#ff6a00',
+      color: new THREE.Color(2.2, 0.85, 0.12),
       transparent: true,
       opacity: 0.9,
       blending: THREE.AdditiveBlending,
@@ -232,7 +248,7 @@ export class EffectsManager {
       side: THREE.DoubleSide,
     });
     this.flameInnerMat = new THREE.MeshBasicMaterial({
-      color: '#38bdf8',
+      color: new THREE.Color(0.5, 1.9, 2.8),
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
@@ -259,8 +275,8 @@ export class EffectsManager {
   public reset(): void {
     for (let i = 0; i < this.smokeParticles.length; i++) {
       this.smokeParticles[i].life = 0;
-      this.smokeSprites[i].visible = false;
     }
+    this.smokeMesh.count = 0;
     for (const p of this.sparkParticles) p.life = 0;
     this.sparkMesh.count = 0;
     for (const d of this.debrisPieces) {
@@ -270,6 +286,62 @@ export class EffectsManager {
     this.flameGroup.visible = false;
     this.flameLight.intensity = 0;
     this.flamePulse = 0;
+    this.simTime = 0;
+  }
+
+  private emitSmokeCube(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    r: number,
+    g: number,
+    b: number,
+    scale: number,
+    life: number,
+  ): void {
+    const p = this.smokeParticles[this.smokeCursor % this.maxSmoke];
+    this.smokeCursor++;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.rx = Math.random() * Math.PI * 2;
+    p.ry = Math.random() * Math.PI * 2;
+    p.rz = Math.random() * Math.PI * 2;
+    p.vrx = (Math.random() - 0.5) * 4.2;
+    p.vry = (Math.random() - 0.5) * 4.2;
+    p.vrz = (Math.random() - 0.5) * 4.2;
+    p.r = r;
+    p.g = g;
+    p.b = b;
+    p.seed = Math.random() * 100;
+    p.scale = scale;
+    p.life = life;
+    p.maxLife = life;
+  }
+
+  private spawnImpactSmoke(pos: Vec3, vel: Vec3, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const shade = 0.22 + Math.random() * 0.16;
+      this.emitSmokeCube(
+        pos.x + (Math.random() - 0.5) * 0.6,
+        pos.y + Math.random() * 0.35,
+        pos.z + (Math.random() - 0.5) * 0.6,
+        vel.x * 0.2 + (Math.random() - 0.5) * 5.2,
+        1.1 + Math.random() * 2.8,
+        vel.z * 0.2 + (Math.random() - 0.5) * 5.2,
+        shade,
+        shade,
+        shade + 0.02,
+        0.12 + Math.random() * 0.14,
+        0.65 + Math.random() * 0.55,
+      );
+    }
   }
 
   private pushDebrisPiece(piece: DebrisPiece): void {
@@ -332,8 +404,8 @@ export class EffectsManager {
           groundY,
         });
       }
-      // Burst of impact sparks
-      this.spawnImpactSparks(pos, vel, 18);
+      this.spawnImpactSmoke(pos, vel, 18);
+      this.spawnImpactSparks(pos, vel, 22);
       return;
     }
 
@@ -394,7 +466,8 @@ export class EffectsManager {
       });
     }
 
-    this.spawnImpactSparks(pos, vel, 22);
+    this.spawnImpactSmoke(pos, vel, 22);
+    this.spawnImpactSparks(pos, vel, 26);
   }
 
   private spawnImpactSparks(pos: Vec3, vel: Vec3, count: number): void {
@@ -414,7 +487,9 @@ export class EffectsManager {
   }
 
   public update(telemetry: CarTelemetry, dt: number, groundYOverride?: number): void {
-    // Track ground Y beneath car so debris bounces smoothly on elevated circuits
+    this.simTime += dt;
+
+    // Track ground Y beneath car so debris, sparks & smoke stay anchored on elevated circuits
     if (groundYOverride !== undefined) {
       this.lastKnownGroundY = groundYOverride;
     } else {
@@ -433,44 +508,69 @@ export class EffectsManager {
       }
     }
 
-    // 1. Emit tire smoke ONLY when genuinely moving or spinning wheels hard (no stationary white blobs!)
+    // 1. Emit volumetric micro-cube smoke / wet spray clusters
     for (let i = 0; i < 4; i++) {
       const w = telemetry.wheels[i];
       if (!w.grounded) continue;
       const slipMag = Math.abs(w.slipRatio) + Math.abs(w.slipAngleRad) * 1.4;
       const isRollingOrSpinning =
         telemetry.speedKmh > 18 || (!w.isFront && Math.abs(w.angularVelocity) > 28);
-      const shouldSpray = this.rainEnabled && telemetry.speedKmh > 60 && !w.isFront;
-      const shouldSmoke = isRollingOrSpinning && slipMag > 0.34;
-      if (shouldSmoke || (shouldSpray && Math.random() < 0.65)) {
-        const p = this.smokeParticles[this.smokeCursor % this.maxSmoke];
-        this.smokeCursor++;
-        p.x = w.contactPoint.x + (Math.random() - 0.5) * 0.18;
-        p.y = w.contactPoint.y + 0.18;
-        p.z = w.contactPoint.z + (Math.random() - 0.5) * 0.18;
-        p.vx = -telemetry.velocity.x * 0.06 + (Math.random() - 0.5) * 1.1;
-        p.vy = 0.6 + Math.random() * 0.75;
-        p.vz = -telemetry.velocity.z * 0.06 + (Math.random() - 0.5) * 1.1;
-        p.life = 0.48 + Math.random() * 0.25;
-        p.maxLife = p.life;
-        p.scale = shouldSpray ? 1.15 : 0.62;
+      const shouldSpray = this.rainEnabled && telemetry.speedKmh > 58 && !w.isFront;
+      const shouldSmoke = isRollingOrSpinning && slipMag > 0.28;
+
+      if (shouldSmoke) {
+        const count = Math.min(6, Math.max(3, Math.round(slipMag * 4.5)));
+        for (let c = 0; c < count; c++) {
+          const lum = 0.86 + Math.random() * 0.1;
+          this.emitSmokeCube(
+            w.contactPoint.x + (Math.random() - 0.5) * 0.34,
+            w.contactPoint.y + 0.08 + Math.random() * 0.14,
+            w.contactPoint.z + (Math.random() - 0.5) * 0.34,
+            -telemetry.velocity.x * (0.04 + Math.random() * 0.06) + (Math.random() - 0.5) * 2.1,
+            0.45 + Math.random() * 1.15,
+            -telemetry.velocity.z * (0.04 + Math.random() * 0.06) + (Math.random() - 0.5) * 2.1,
+            lum,
+            lum,
+            lum * 0.99,
+            0.06 + Math.random() * 0.14,
+            0.52 + Math.random() * 0.42,
+          );
+        }
+      } else if (shouldSpray) {
+        const count = 3;
+        for (let c = 0; c < count; c++) {
+          const tint = Math.random() * 0.08;
+          this.emitSmokeCube(
+            w.contactPoint.x + (Math.random() - 0.5) * 0.36,
+            w.contactPoint.y + 0.14 + Math.random() * 0.22,
+            w.contactPoint.z + (Math.random() - 0.5) * 0.36,
+            -telemetry.velocity.x * 0.1 + (Math.random() - 0.5) * 2.6,
+            1.1 + Math.random() * 2.1,
+            -telemetry.velocity.z * 0.1 + (Math.random() - 0.5) * 2.6,
+            0.78 + tint,
+            0.87 + tint * 0.7,
+            0.96,
+            0.07 + Math.random() * 0.19,
+            0.44 + Math.random() * 0.28,
+          );
+        }
       }
     }
 
-    // 2. Emit titanium floor sparks at high speed + high downforce compression
+    // 2. Emit HDR titanium floor sparks at high speed + high downforce compression
     const avgComp =
       (telemetry.wheels[2].compression + telemetry.wheels[3].compression) * 0.5;
-    if (telemetry.speedKmh > 230 && avgComp > 0.24 && Math.random() < 0.7) {
-      for (let k = 0; k < 2; k++) {
+    if (telemetry.speedKmh > 225 && avgComp > 0.24 && Math.random() < 0.78) {
+      for (let k = 0; k < 3; k++) {
         const p = this.sparkParticles[this.sparkCursor % this.maxSparks];
         this.sparkCursor++;
         p.x = telemetry.position.x + (Math.random() - 0.5) * 0.65;
         p.y = telemetry.position.y - 0.14;
         p.z = telemetry.position.z + (Math.random() - 0.5) * 0.5;
-        p.vx = -telemetry.velocity.x * 0.28 + (Math.random() - 0.5) * 3.8;
-        p.vy = 1.2 + Math.random() * 2.4;
-        p.vz = -telemetry.velocity.z * 0.28 + (Math.random() - 0.5) * 3.8;
-        p.life = 0.22 + Math.random() * 0.16;
+        p.vx = -telemetry.velocity.x * 0.28 + (Math.random() - 0.5) * 4.0;
+        p.vy = 1.2 + Math.random() * 2.5;
+        p.vz = -telemetry.velocity.z * 0.28 + (Math.random() - 0.5) * 4.0;
+        p.life = 0.24 + Math.random() * 0.18;
         p.maxLife = p.life;
         p.scale = 1.0;
       }
@@ -532,33 +632,56 @@ export class EffectsManager {
       }
     }
 
-    // 3. Update wispy camera-facing smoke sprites with smooth fade-in / fade-out
+    // 3. Update micro-cube volumetric smoke with computed 3D curl-vortex turbulence, buoyancy & drag
+    const drag = Math.exp(-2.1 * dt);
+    let smCount = 0;
     for (let i = 0; i < this.smokeParticles.length; i++) {
       const p = this.smokeParticles[i];
-      const sprite = this.smokeSprites[i];
-      if (p.life <= 0) {
-        sprite.visible = false;
-        continue;
-      }
+      if (p.life <= 0) continue;
       p.life -= dt;
-      if (p.life <= 0) {
-        sprite.visible = false;
-        continue;
-      }
+      if (p.life <= 0) continue;
+
+      // Sinusoidal 3D curl-vortex wake perturbation
+      const curlX = Math.sin(p.y * 1.9 + this.simTime * 3.1 + p.seed) * 1.35;
+      const curlZ = Math.cos(p.x * 1.7 - this.simTime * 2.8 + p.seed) * 1.35;
+      p.vx = (p.vx + curlX * dt) * drag;
+      p.vz = (p.vz + curlZ * dt) * drag;
+      // Thermal upward buoyancy
+      p.vy = (p.vy + 0.9 * dt) * drag;
+
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      const frac = 1 - p.life / p.maxLife;
-      const s = p.scale * (0.72 + frac * 1.45);
-      const fadeIn = Math.min(1, frac * 6.0);
-      const fadeOut = Math.pow(Math.max(0, 1 - frac), 1.4);
-      sprite.visible = true;
-      sprite.position.set(p.x, p.y, p.z);
-      sprite.scale.set(s, s, 1);
-      (sprite.material as THREE.SpriteMaterial).opacity = 0.34 * fadeIn * fadeOut;
+      if (p.y < this.lastKnownGroundY + 0.05) {
+        p.y = this.lastKnownGroundY + 0.05;
+        p.vy = Math.abs(p.vy) * 0.25;
+      }
+
+      p.rx += p.vrx * dt;
+      p.ry += p.vry * dt;
+      p.rz += p.vrz * dt;
+
+      // Smooth grow-then-shrink cube volume curve (zero pop)
+      const lifeNorm = 1 - p.life / p.maxLife;
+      const env = Math.sin(lifeNorm * Math.PI);
+      const size = Math.max(0.001, p.scale * (0.55 + lifeNorm * 1.35) * env);
+
+      this.dummy.position.set(p.x, p.y, p.z);
+      this.dummy.rotation.set(p.rx, p.ry, p.rz);
+      this.dummy.scale.set(size, size, size);
+      this.dummy.updateMatrix();
+      this.smokeMesh.setMatrixAt(smCount, this.dummy.matrix);
+      this.tmpColor.setRGB(p.r, p.g, p.b);
+      this.smokeMesh.setColorAt(smCount, this.tmpColor);
+      smCount++;
+    }
+    this.smokeMesh.count = smCount;
+    this.smokeMesh.instanceMatrix.needsUpdate = true;
+    if (this.smokeMesh.instanceColor) {
+      this.smokeMesh.instanceColor.needsUpdate = true;
     }
 
-    // 4. Update sparks instances
+    // 4. Update HDR titanium sparks instances with realistic asphalt bounce
     let spCount = 0;
     for (const p of this.sparkParticles) {
       if (p.life <= 0) continue;
@@ -568,9 +691,13 @@ export class EffectsManager {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
+      if (p.y < this.lastKnownGroundY + 0.04) {
+        p.y = this.lastKnownGroundY + 0.04;
+        p.vy = Math.abs(p.vy) * 0.42;
+      }
       this.dummy.position.set(p.x, p.y, p.z);
       this.dummy.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
-      this.dummy.scale.set(1, 1, p.scale * 1.25 * (p.life / p.maxLife));
+      this.dummy.scale.set(1, 1, p.scale * 1.3 * (p.life / p.maxLife));
       this.dummy.updateMatrix();
       this.sparkMesh.setMatrixAt(spCount++, this.dummy.matrix);
     }
@@ -597,14 +724,12 @@ export class EffectsManager {
         d.y = floorY;
         if (Math.abs(d.vy) > 0.75) {
           d.vy = -d.vy * d.restitution;
-          // Slight tumble impulse on bounce
           d.vrx *= 0.82;
           d.vry *= 0.85;
           d.vrz *= 0.82;
         } else {
           d.vy = 0;
         }
-        // Surface friction slowdown
         const damp = d.kind === 'wheel' ? Math.pow(0.55, dt) : Math.pow(0.18, dt);
         d.vx *= damp;
         d.vz *= damp;
@@ -619,7 +744,6 @@ export class EffectsManager {
 
       d.mesh.position.set(d.x, d.y, d.z);
       d.mesh.rotation.set(d.rx, d.ry, d.rz);
-      // Graceful shrink during last 1.2s of life
       const s = d.life < 1.2 ? Math.max(0.01, d.life / 1.2) : 1.0;
       d.mesh.scale.setScalar(s);
     }
@@ -638,7 +762,7 @@ export class EffectsManager {
       this.rainPoints.geometry.attributes.position.needsUpdate = true;
     }
 
-    // 7. 3D Exhaust Backfire Flames (blue-core + orange outer jet + flickering PointLight)
+    // 7. HDR 3D Exhaust Backfire Flames (blue-core + orange outer jet + flickering PointLight)
     const backfire = telemetry.powertrain.exhaustBackfire ?? 0;
     const isElectric = telemetry.engineKind === 'electric';
     if (!isElectric && backfire > 0.1) {
@@ -663,7 +787,6 @@ export class EffectsManager {
       const widScale = 0.75 + backfire * 0.48;
 
       if (isGt) {
-        // Dual GT quad-exhaust jets
         this.flameOuterL.position.set(-0.54, 0, 0);
         this.flameInnerL.position.set(-0.54, 0, 0);
         this.flameOuterR.visible = true;
@@ -671,7 +794,6 @@ export class EffectsManager {
         this.flameOuterR.position.set(0.54, 0, 0);
         this.flameInnerR.position.set(0.54, 0, 0);
       } else {
-        // Centered Formula tailpipe jet
         this.flameOuterL.position.set(0, 0, 0);
         this.flameInnerL.position.set(0, 0, 0);
         this.flameOuterR.visible = false;
@@ -695,15 +817,13 @@ export class EffectsManager {
 
   public dispose(): void {
     this.reset();
-    this.scene.remove(this.smokeGroup, this.sparkMesh, this.rainPoints, this.debrisGroup, this.flameGroup);
+    this.scene.remove(this.smokeMesh, this.sparkMesh, this.rainPoints, this.debrisGroup, this.flameGroup);
     this.flameGeoOuter.dispose();
     this.flameGeoInner.dispose();
     this.flameOuterMat.dispose();
     this.flameInnerMat.dispose();
-    for (const s of this.smokeSprites) {
-      s.material.dispose();
-    }
-    this.smokeTex.dispose();
+    this.smokeMesh.geometry.dispose();
+    (this.smokeMesh.material as THREE.Material).dispose();
     this.sparkMesh.geometry.dispose();
     (this.sparkMesh.material as THREE.Material).dispose();
     this.rainPoints.geometry.dispose();

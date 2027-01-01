@@ -335,28 +335,37 @@ export class SkyAndClouds {
             return;
           }
 
-          // Rayleigh vertical scattering gradient with soft horizon haze
-          float rayleigh = pow(clamp(h, 0.0, 1.0), 0.46);
+          // Physical Rayleigh optical-depth transmittance + wavelength-dependent scattering
+          float mu = max(h, 0.0);
+          float rayDepth = 1.0 / (mu + 0.14);
+          vec3 rayTrans = exp(-vec3(0.18, 0.42, 0.92) * clamp(rayDepth * 0.22, 0.0, 2.2));
+          float rayleigh = pow(mu, 0.48);
+          vec3 clearSky = mix(uHorizon, uZenith, rayleigh);
+          vec3 warmScatter = mix(uHorizon, uSunColor, clamp((1.0 - mu) * 0.45 * (1.0 - uMoonIntensity), 0.0, 0.55));
+          vec3 rayleighCol = mix(warmScatter, clearSky, clamp(rayTrans.b * 0.65 + rayleigh * 0.55, 0.0, 1.0));
           vec3 col = h >= 0.0
-            ? mix(uHorizon, uZenith, rayleigh)
+            ? rayleighCol
             : mix(uHorizon, uNadir, clamp(-h * 4.2, 0.0, 1.0));
 
           // Subtle ozone scattering band near horizon
           float band = exp(-abs(h) * 8.5);
-          col = mix(col, uHorizon * 1.08, band * 0.35 * (1.0 - uOvercast * 0.5));
+          col = mix(col, mix(uHorizon, uSunColor, 0.16 * (1.0 - uMoonIntensity)) * 1.06, band * 0.34 * (1.0 - uOvercast * 0.5));
 
-          // Mie forward scattering around sun direction
+          // Henyey-Greenstein Mie forward-scattering phase function around sun direction
           float sunDot = dot(d, normalize(uSunDir));
-          float mieWide = pow(max(sunDot, 0.0), 5.0) * 0.32 * uSunGlow;
-          float mieTight = pow(max(sunDot, 0.0), 48.0) * 0.55 * uSunGlow;
-          float horizonBoost = mix(1.5, 0.65, clamp(h * 1.4, 0.0, 1.0));
-          col += uSunColor * (mieWide * horizonBoost + mieTight);
+          float g = 0.78;
+          float g2 = g * g;
+          float hgPhase = (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * sunDot, 0.001), 1.5));
+          float mieHalo = clamp(hgPhase * 0.14, 0.0, 0.95) * uSunGlow * (1.0 - uOvercast * 0.75);
+          float mieWide = pow(max(sunDot, 0.0), 4.5) * 0.26 * uSunGlow * (1.0 - uOvercast * 0.5);
+          float horizonBoost = mix(1.48, 0.62, clamp(h * 1.4, 0.0, 1.0));
+          col += uSunColor * (mieWide * horizonBoost + mieHalo * (0.75 + 0.35 * (1.0 - mu)));
 
           // Crisp sun disc + corona (suppressed when overcast)
           float clearMask = 1.0 - uOvercast * 0.92;
           float sunDisc = smoothstep(uSunDisc - 0.0005, uSunDisc + 0.0002, sunDot);
-          float corona = pow(max(sunDot, 0.0), 190.0) * 0.9 * uSunGlow;
-          col += uSunColor * (sunDisc * 2.4 + corona) * clearMask * (1.0 - uMoonIntensity);
+          float corona = pow(max(sunDot, 0.0), 190.0) * 0.92 * uSunGlow;
+          col += uSunColor * (sunDisc * 2.6 + corona) * clearMask * (1.0 - uMoonIntensity);
 
           // Moon disc with soft subtle craters at night
           if (uMoonIntensity > 0.05 && h > -0.02) {
