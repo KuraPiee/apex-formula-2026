@@ -138,13 +138,6 @@ export interface SafetyCarFollowState {
 
 const MAX_LANE_CHANGE_SPEED = 2.6; // m/s smooth non-zig-zag steering cap
 const START_HOLD_LANE_METERS = 110; // hold grid lane cleanly off the start
-const AI_ALLOWED_CLASSES: readonly VehicleClassId[] = [
-  'af26',
-  'classic_v8',
-  'classic_v10',
-  'classic_v12',
-  'electric_fe',
-];
 
 export class AiDriverManager {
   private readonly scene: THREE.Scene;
@@ -196,7 +189,7 @@ export class AiDriverManager {
     difficulty: AiDifficulty,
     totalLaps: number,
     rivalCount = 7,
-    _vehicleClass: VehicleClassId = 'af26',
+    vehicleClass: VehicleClassId = 'af26',
   ): void {
     this.dispose();
     this.circuit = circuit;
@@ -207,22 +200,11 @@ export class AiDriverManager {
     const otherTeams = FICTIONAL_TEAMS.filter((t) => t.id !== playerTeamId);
     const count = Math.min(rivalCount, otherTeams.length, circuit.gridSlots.length - 1);
 
-    // Shuffle allowed non-safety-car classes so every race features a vibrant mixed grid
-    const classBag: VehicleClassId[] = [];
-    while (classBag.length < count) {
-      const round = [...AI_ALLOWED_CLASSES];
-      for (let k = round.length - 1; k > 0; k--) {
-        const r = Math.floor(Math.random() * (k + 1));
-        const tmp = round[k];
-        round[k] = round[r];
-        round[r] = tmp;
-      }
-      classBag.push(...round);
-    }
+    // Fair same-class grid: every AI rival runs the player's entered class (never safety_gt)
+    const aiClass: VehicleClassId = vehicleClass === 'safety_gt' ? 'af26' : vehicleClass;
 
     for (let i = 0; i < count; i++) {
       const team = otherTeams[i];
-      const aiClass = classBag[i];
       const driver = team.drivers[0];
       const slotIdx = i;
       const slot = circuit.gridSlots[slotIdx];

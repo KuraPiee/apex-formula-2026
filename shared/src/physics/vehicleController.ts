@@ -499,10 +499,10 @@ export class VehicleController {
     const forwardSpeedMs = vDot(linVel, chassisForward);
     const lateralSpeedMs = vDot(linVel, chassisRight);
 
-    // Keyboard-friendly open-wheel speed-sensitive steering curve:
-    // crisp ~30 deg low-speed lock, responsive ~14 deg at 160 km/h, ~9 deg at 300 km/h
+    // True open-wheel speed-sensitive steering curve:
+    // full ~23 deg lock in slow hairpins, crisp ~3.8-5 deg lock at 220-320 km/h
     const speedKmh = Math.abs(forwardSpeedMs) * 3.6;
-    const speedSteerScale = clamp(1 / (1 + Math.pow(speedKmh / 150, 1.22)), 0.25, 1.0);
+    const speedSteerScale = clamp(1 / (1 + Math.pow(speedKmh / 92, 1.38)), 0.16, 1.0);
     const targetSteerAngle = -steerInput * this.spec.maxSteerAngleRad * speedSteerScale;
     this.currentSteerAngle = targetSteerAngle;
 
@@ -708,8 +708,8 @@ export class VehicleController {
         const frontWingLoss = this.damageState.frontWingDetached ? 1.0 : 1 - this.damageState.frontWing;
         const rearWingLoss = this.damageState.rearWingDetached ? 1.0 : 1 - this.damageState.rearWing;
         const axleLatScale = wSpec.isFront
-          ? 1.1 * (1 - frontWingLoss * clamp((speedKmh - 45) / 145, 0, 0.56))
-          : 1.19 * (1 - rearWingLoss * clamp((speedKmh - 60) / 160, 0, 0.38));
+          ? 1 - frontWingLoss * clamp((speedKmh - 45) / 145, 0, 0.56)
+          : 1.07 * (1 - rearWingLoss * clamp((speedKmh - 60) / 160, 0, 0.38));
         const susp = computeSuspensionForce(
           {
             currentLength: sample.length,
@@ -754,12 +754,7 @@ export class VehicleController {
         const wheelShare = wSpec.isFront ? frontRatio * 0.5 : rearRatio * 0.5;
         const baseDriveTorque = wheelShare > 0 ? effectiveDriveTorque * wheelShare : 0;
         const axleBrakeRatio = wSpec.isFront ? brakeBias * 0.5 : (1 - brakeBias) * 0.5;
-        // Trail-braking ABS relief: frees front friction ellipse during binary keyboard S + A/D braking
-        const trailBrakeRelief =
-          wSpec.isFront && brake > 0.2 && Math.abs(steerInput) > 0.1 && input.assists.absEnabled
-            ? 0.82
-            : 1.0;
-        const baseBrakeTorque = totalBrakeTorque * axleBrakeRatio * trailBrakeRelief;
+        const baseBrakeTorque = totalBrakeTorque * axleBrakeRatio;
 
         // Sub-step wheel spin + Pacejka coupling (8x) to prevent Euler slip overshoot at 60 Hz
         const SUBSTEPS = 8;
@@ -913,50 +908,12 @@ export class VehicleController {
       dt,
     );
 
-    // 7. Context-aware yaw damping, turn-in assist & lateral stability damper
-    const desiredYawDir = -steerInput; // +Y yaw turns left when steerInput < 0
-    const activelyTurning =
-      Math.abs(steerInput) > 0.08 && Math.sign(angVel.y) === Math.sign(desiredYawDir);
-    const yawDamp = activelyTurning ? 520 : 2400;
-    this.body.addTorque({ x: 0, y: -angVel.y * yawDamp, z: 0 }, true);
-
+    // 7. Natural yaw-rate damping + active lateral stability damper (when TC enabled)
+    this.body.addTorque({ x: 0, y: -angVel.y * 1400, z: 0 }, true);
     if (groundedCount >= 2) {
-      // Gentle grip-scaled turn-in yaw assist for crisp, stable corner rotation (no spin-out)
-      const frontsIntact = !this.damageState.wheelDetached[0] && !this.damageState.wheelDetached[1];
-      if (forwardSpeedMs > 3.5 && Math.abs(steerInput) > 0.05 && frontsIntact) {
-        const frontWingFactor = this.damageState.frontWingDetached
-          ? 0.25
-          : 0.45 + 0.55 * this.damageState.frontWing;
-        const wheelbase = Math.max(
-          2.6,
-          Math.abs(this.spec.wheels[0].mount.z - this.spec.wheels[2].mount.z),
-        );
-        const maxSafeYawRate = (2.35 * frontWingFactor * this.spec.gravity) / Math.max(forwardSpeedMs, 6.0);
-        const kinematicYawRate = (forwardSpeedMs * Math.tan(Math.abs(targetSteerAngle))) / wheelbase;
-        const targetYawRate = Math.sign(desiredYawDir) * Math.min(kinematicYawRate * 0.72, maxSafeYawRate);
-        const yawErr = targetYawRate - angVel.y;
-        if (Math.sign(yawErr) === Math.sign(desiredYawDir)) {
-          this.body.addTorque(
-            { x: 0, y: clamp(yawErr * 680 * frontWingFactor, -1650, 1650), z: 0 },
-            true,
-          );
-        }
-      }
-
-      // Soften TC lateral damper during normal low-slip cornering (|lat| <= 1.2 m/s),
-      // and engage full stabilization when straightening out or catching a real slide
       if (input.assists.tcEnabled) {
-        const deadzone = Math.abs(steerInput) > 0.08 ? 1.2 : 0.0;
-        const excessLat = Math.max(0, Math.abs(lateralSpeedMs) - deadzone);
-        if (excessLat > 0) {
-          const dampGain = Math.abs(steerInput) > 0.08 ? 2.2 : 3.2;
-          const stabLatForceN = clamp(
-            -Math.sign(lateralSpeedMs) * excessLat * this.spec.massKg * dampGain,
-            -16000,
-            16000,
-          );
-          this.body.addForce(vScale(chassisRight, stabLatForceN), true);
-        }
+        const stabLatForceN = clamp(-lateralSpeedMs * this.spec.massKg * 2.2, -16000, 16000);
+        this.body.addForce(vScale(chassisRight, stabLatForceN), true);
       }
       // Rock-solid low-speed straight-line lateral hold (prevents camber/slope drift at launch)
       if (speedKmh < 40 && Math.abs(steerInput) < 0.05) {

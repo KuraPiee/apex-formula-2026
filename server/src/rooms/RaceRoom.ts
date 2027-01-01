@@ -166,10 +166,7 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
     const defaultName = `Pilot ${this.state.players.size + 1}`;
     player.name = sanitizeString(options.name, defaultName, 24);
     player.teamId = sanitizeString(options.teamId, 'kizil-oklar', 32);
-    player.vehicleClass =
-      typeof options.vehicleClass === 'string' && ALLOWED_CLASSES.has(options.vehicleClass)
-        ? options.vehicleClass
-        : this.state.vehicleClass;
+    player.vehicleClass = this.state.vehicleClass;
     player.ready = false;
     player.qw = 1;
     player.lap = 1;
@@ -244,12 +241,7 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
         const player = this.state.players.get(client.sessionId);
         if (!player) return;
 
-        if (
-          typeof payload.vehicleClass === 'string' &&
-          ALLOWED_CLASSES.has(payload.vehicleClass)
-        ) {
-          player.vehicleClass = payload.vehicleClass;
-        }
+        player.vehicleClass = this.state.vehicleClass;
         if (typeof payload.teamId === 'string' && payload.teamId.trim()) {
           player.teamId = payload.teamId.trim().slice(0, 32);
         }
@@ -268,6 +260,9 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
       }
       if (typeof payload.vehicleClass === 'string' && ALLOWED_CLASSES.has(payload.vehicleClass)) {
         this.state.vehicleClass = payload.vehicleClass;
+        this.state.players.forEach((p) => {
+          p.vehicleClass = this.state.vehicleClass;
+        });
       }
       if (payload.totalLaps !== undefined) {
         this.state.totalLaps = clampInt(payload.totalLaps, 1, 70, this.state.totalLaps);
@@ -303,6 +298,7 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
 
       this.state.phase = 'racing';
       this.state.players.forEach((p) => {
+        p.vehicleClass = this.state.vehicleClass;
         p.lap = 1;
         p.finished = false;
         p.lapTimeMs = 0;

@@ -802,11 +802,14 @@ async function bootstrap(): Promise<void> {
     const weather = (['day', 'sunset', 'night', 'rain'].includes(startCfg.weather)
       ? startCfg.weather
       : 'day') as WeatherPreset;
+    const roomClass = (startCfg.vehicleClass in VEHICLE_SPECS
+      ? startCfg.vehicleClass
+      : activeVehicleClass) as VehicleClassId;
     const ownCfg = mainMenu.getSelectedConfig();
     startRace({
       feature,
       circuitId: startCfg.circuitId,
-      vehicleClass: ownCfg?.vehicleClass ?? activeVehicleClass,
+      vehicleClass: roomClass,
       team: ownCfg?.team ?? activeTeam,
       tireCompound: activeTireCompound,
       weather,

@@ -282,6 +282,13 @@ export class MainMenu {
 
     this.mpClient.onStateChange((snap) => {
       this.mpSnapshot = snap;
+      if (
+        VEHICLE_CLASSES.some((v) => v.id === snap.vehicleClass) &&
+        this.selectedVehicleClass !== snap.vehicleClass
+      ) {
+        this.selectedVehicleClass = snap.vehicleClass as VehicleClassId;
+        this.callbacks.onSelectVehicleClass(this.selectedVehicleClass);
+      }
       if (this.activeTab === 'coklu' && !this.menuRoot.classList.contains('hidden')) {
         this.renderMultiplayerTab();
       }
@@ -2225,7 +2232,7 @@ export class MainMenu {
       .map((c) => `<option value="${c.id}" ${c.id === snap.circuitId ? 'selected' : ''}>${c.nameTr} (${c.countryTr})</option>`)
       .join('');
     const myClassOpts = VEHICLE_CLASSES.map(
-      (vc) => `<option value="${vc.id}" ${vc.id === this.selectedVehicleClass ? 'selected' : ''}>${vc.nameTr}</option>`,
+      (vc) => `<option value="${vc.id}" ${vc.id === snap.vehicleClass ? 'selected' : ''}>${vc.nameTr}</option>`,
     ).join('');
     const myTeamOpts = FICTIONAL_TEAMS.map(
       (t) => `<option value="${t.id}" ${t.id === this.selectedTeam.id ? 'selected' : ''}>${t.code} — ${t.name}</option>`,
@@ -2278,8 +2285,8 @@ export class MainMenu {
 
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 10px;background:rgba(225,6,0,0.08);border:1px solid rgba(225,6,0,0.28);border-radius:2px;">
               <div>
-                <div class="mp-field-label" style="color:#fecaca;">Senin Aracın</div>
-                <select class="mp-select" id="mp-my-class-sel">${myClassOpts}</select>
+                <div class="mp-field-label" style="color:#fecaca;">Oda Klasmanı (Aynı Sınıf)</div>
+                <select class="mp-select" id="mp-my-class-sel" ${isHost ? '' : 'disabled'}>${myClassOpts}</select>
               </div>
               <div>
                 <div class="mp-field-label" style="color:#fecaca;">Senin Takımın</div>
@@ -2399,13 +2406,14 @@ export class MainMenu {
       if (btn) btn.textContent = 'KOPYALANDI';
     });
 
-    // Independent per-player car & team selection (BOTH Host and Guests!)
+    // Host sets shared room vehicle class; every player picks their own team/livery
     this.stageEl.querySelector<HTMLSelectElement>('#mp-my-class-sel')?.addEventListener('change', (e) => {
+      if (!isHost) return;
       const cls = (e.target as HTMLSelectElement).value as VehicleClassId;
       this.selectedVehicleClass = cls;
       saveUserPrefs({ vehicleClass: cls });
       this.callbacks.onSelectVehicleClass(cls);
-      this.mpClient.setPlayerCar(cls, this.selectedTeam.id);
+      this.mpClient.updateSettings({ vehicleClass: cls });
     });
     this.stageEl.querySelector<HTMLSelectElement>('#mp-my-team-sel')?.addEventListener('change', (e) => {
       const team = FICTIONAL_TEAMS.find((t) => t.id === (e.target as HTMLSelectElement).value);
@@ -2413,7 +2421,7 @@ export class MainMenu {
         this.selectedTeam = team;
         saveUserPrefs({ teamId: team.id });
         this.callbacks.onSelectTeam(team);
-        this.mpClient.setPlayerCar(this.selectedVehicleClass, team.id);
+        this.mpClient.setPlayerCar(snap.vehicleClass, team.id);
       }
     });
 

@@ -196,7 +196,7 @@ export const CAR_SPEC_2026: CarSpec2026 = {
   wheelRadius: 0.36,
   wheelWidth: 0.34,
   wheelInertia: 1.25,
-  maxSteerAngleRad: 0.52, // ~30 deg lock at wheel
+  maxSteerAngleRad: 0.42, // ~24 deg lock at wheel
   suspension: {
     restLength: 0.46,
     maxTravel: 0.16,
@@ -293,7 +293,7 @@ export const CAR_SPEC_CLASSIC_V10: CarSpec2026 = {
   wheelRadius: 0.34,
   wheelWidth: 0.35,
   wheelInertia: 1.05,
-  maxSteerAngleRad: 0.52,
+  maxSteerAngleRad: 0.44,
   suspension: {
     restLength: 0.44,
     maxTravel: 0.15,
@@ -386,7 +386,7 @@ export const CAR_SPEC_CLASSIC_V12: CarSpec2026 = {
   wheelRadius: 0.34,
   wheelWidth: 0.38,
   wheelInertia: 1.0,
-  maxSteerAngleRad: 0.52,
+  maxSteerAngleRad: 0.46,
   suspension: {
     restLength: 0.43,
     maxTravel: 0.15,
@@ -479,7 +479,7 @@ export const CAR_SPEC_ELECTRIC_FE: CarSpec2026 = {
   wheelRadius: 0.35,
   wheelWidth: 0.31,
   wheelInertia: 1.18,
-  maxSteerAngleRad: 0.52,
+  maxSteerAngleRad: 0.45,
   suspension: {
     restLength: 0.45,
     maxTravel: 0.16,
@@ -575,7 +575,7 @@ export const CAR_SPEC_SAFETY_GT: CarSpec2026 = {
   wheelRadius: 0.35,
   wheelWidth: 0.32,
   wheelInertia: 1.45,
-  maxSteerAngleRad: 0.54,
+  maxSteerAngleRad: 0.48,
   suspension: {
     restLength: 0.47,
     maxTravel: 0.17,
@@ -668,7 +668,7 @@ export const CAR_SPEC_CLASSIC_V8: CarSpec2026 = {
   wheelRadius: 0.34,
   wheelWidth: 0.35,
   wheelInertia: 1.08,
-  maxSteerAngleRad: 0.52,
+  maxSteerAngleRad: 0.44,
   suspension: {
     restLength: 0.44,
     maxTravel: 0.15,
