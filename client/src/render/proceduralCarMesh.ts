@@ -1102,6 +1102,13 @@ export class ProceduralCarMesh {
   private readonly wheelSpinners: THREE.Group[] = [];
   private readonly wheelAssemblies: THREE.Group[] = [];
   private readonly wheelBrokenStubs: THREE.Group[] = [];
+  private readonly wheelSmoothSuspLen: [number, number, number, number] = [
+    CAR_SPEC_2026.suspension.restLength * 0.52,
+    CAR_SPEC_2026.suspension.restLength * 0.52,
+    CAR_SPEC_2026.suspension.restLength * 0.52,
+    CAR_SPEC_2026.suspension.restLength * 0.52,
+  ];
+  private wheelSmoothInitialized = false;
   private readonly feWheelShrouds: THREE.Group[] = [];
   private readonly af26WheelBrows: THREE.Object3D[] = [];
   private readonly wheelSidewallDecals: THREE.Mesh[] = [];
@@ -4165,20 +4172,27 @@ export class ProceduralCarMesh {
     for (let i = 0; i < 4; i++) {
       const wSpec = CAR_SPEC_2026.wheels[i];
       const wTel = t.wheels[i];
+      if (!this.wheelSmoothInitialized) {
+        this.wheelSmoothSuspLen[i] = wTel.suspensionLength;
+      } else if (Math.abs(wTel.suspensionLength - this.wheelSmoothSuspLen[i]) > 0.0018) {
+        this.wheelSmoothSuspLen[i] += (wTel.suspensionLength - this.wheelSmoothSuspLen[i]) * 0.28;
+      }
+      const smoothLen = this.wheelSmoothSuspLen[i];
       const pivot = this.wheelPivots[i];
       const spinner = this.wheelSpinners[i];
-      pivot.position.set(wSpec.mount.x, wSpec.mount.y - wTel.suspensionLength, wSpec.mount.z);
+      pivot.position.set(wSpec.mount.x, wSpec.mount.y - smoothLen, wSpec.mount.z);
       pivot.rotation.y = wTel.steerAngleRad;
       spinner.rotation.x = -wTel.rotationAngle;
     }
+    this.wheelSmoothInitialized = true;
 
-    // Live steering, wheel spin, and 60 Hz raycast suspension on articulated GLB wheels!
+    // Live steering, wheel spin, and smoothly filtered 60 Hz raycast suspension on articulated GLB wheels!
     if (this.activeGlbRig) {
       const rig = this.activeGlbRig;
       const restHalf = CAR_SPEC_2026.suspension.restLength * 0.52;
       for (let i = 0; i < 4; i++) {
         const wTel = t.wheels[i];
-        const deltaY = THREE.MathUtils.clamp(restHalf - wTel.suspensionLength, -0.08, 0.08);
+        const deltaY = THREE.MathUtils.clamp(restHalf - this.wheelSmoothSuspLen[i], -0.065, 0.065);
         rig.wheelPivots[i].position.y = rig.wheelBaseY[i] + deltaY;
         rig.wheelPivots[i].rotation.y = i < 2 ? wTel.steerAngleRad : 0;
         rig.wheelSpinners[i].rotation.x = -wTel.rotationAngle;
@@ -4199,6 +4213,7 @@ export class ProceduralCarMesh {
     this.root.position.set(pos.x, pos.y, pos.z);
     this.root.rotation.set(0, yawRad, 0);
     this.steeringWheelGroup.rotation.z = steerRad * 2.15;
+    this.wheelSmoothInitialized = false;
 
     for (let i = 0; i < 4; i++) {
       const wSpec = CAR_SPEC_2026.wheels[i];
