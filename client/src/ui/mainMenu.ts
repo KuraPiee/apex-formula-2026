@@ -67,6 +67,7 @@ export interface RaceLaunchConfig {
   lapCount: number;
   aiDifficulty: AiDifficulty;
   aiCount?: number;
+  collisionsEnabled?: boolean;
   damageEnabled?: boolean;
   penaltiesEnabled?: boolean;
   tireWearEnabled?: boolean;
@@ -172,11 +173,12 @@ export class MainMenu {
 
   // Auth / Account state
   private authSession: AuthSession | null = null;
+  private collisionsEnabled = true;
+  private damageEnabled = true;
+  private penaltiesEnabled = true;
+  private tireWearEnabled = true;
   private wizardHostAiEnabled = true;
   private wizardHostAiCount = 4;
-  private wizardHostDamage = true;
-  private wizardHostPenalties = true;
-  private wizardHostTireWear = true;
 
   private selectedCircuitId = 'tr-2005';
   private selectedVehicleClass: VehicleClassId = 'af26';
@@ -269,6 +271,10 @@ export class MainMenu {
     this.masterVolume = hasPrefs ? prefs.masterVolume : initialVolume;
     this.radioEnabled = prefs.radioEnabled;
     this.touchEnabled = hasPrefs ? prefs.touchEnabled : initialTouchEnabled;
+    this.collisionsEnabled = prefs.collisionsEnabled;
+    this.damageEnabled = prefs.damageEnabled;
+    this.penaltiesEnabled = prefs.penaltiesEnabled;
+    this.tireWearEnabled = prefs.tireWearEnabled;
     this.mpServerUrl = prefs.customServerUrl ?? DEFAULT_SERVER_URL;
     this.authSession = getSavedAuthSession();
     this.nickname = this.authSession?.nickname ?? getSavedNickname() ?? 'Pilot';
@@ -380,6 +386,10 @@ export class MainMenu {
     this.masterVolume = prefs.masterVolume;
     this.radioEnabled = prefs.radioEnabled;
     this.touchEnabled = prefs.touchEnabled;
+    this.collisionsEnabled = prefs.collisionsEnabled;
+    this.damageEnabled = prefs.damageEnabled;
+    this.penaltiesEnabled = prefs.penaltiesEnabled;
+    this.tireWearEnabled = prefs.tireWearEnabled;
     const foundTeam = FICTIONAL_TEAMS.find((t) => t.id === prefs.teamId);
     if (foundTeam) this.selectedTeam = foundTeam;
     if (prefs.customServerUrl) this.mpServerUrl = prefs.customServerUrl;
@@ -442,6 +452,10 @@ export class MainMenu {
       aiDifficulty: this.selectedDifficulty,
       quality: this.selectedQuality,
       masterVolume: this.masterVolume,
+      collisionsEnabled: this.collisionsEnabled,
+      damageEnabled: this.damageEnabled,
+      penaltiesEnabled: this.penaltiesEnabled,
+      tireWearEnabled: this.tireWearEnabled,
       setup: this.getSetupForCircuit(c.id),
     };
   }
@@ -646,7 +660,7 @@ export class MainMenu {
     this.menuRoot.innerHTML = `
       <header class="menu-header menu-interactive">
         <div class="menu-brand-lockup">
-          <div class="menu-title">APEX FORMULA <span class="brand-slash">/</span> <span class="brand-yr">26</span></div>
+          <div class="menu-title">KURAPIE FORMULA <span class="brand-slash">/</span> <span class="brand-yr">27</span></div>
         </div>
         <div class="nav-right-group">
           <nav class="menu-header-tabs">
@@ -712,7 +726,7 @@ export class MainMenu {
     this.pauseRoot.innerHTML = `
       <div class="pause-card">
         <div class="pause-title">DURAKLATILDI</div>
-        <div class="pause-sub" id="pause-subtitle">APEX FORMULA 26</div>
+        <div class="pause-sub" id="pause-subtitle">KURAPIE FORMULA 27</div>
         <button class="pause-btn primary" id="pause-resume-btn">Devam Et</button>
         <button class="pause-btn" id="pause-replay-btn">Tekrar İzle (Replay)</button>
         <button class="pause-btn" id="pause-restart-btn">Yeniden Başlat</button>
@@ -1000,6 +1014,20 @@ export class MainMenu {
                   ${weathers.map((w) => `<button class="seg-btn ${this.selectedWeather === w ? 'active' : ''}" data-weather="${w}">${WEATHER_LABELS_TR[w]}</button>`).join('')}
                 </div>
               </div>
+              <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding:8px 12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);font-size:12px;">
+                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                  <input type="checkbox" id="ws-col-chk" ${this.collisionsEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Çarpışmalar
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                  <input type="checkbox" id="ws-dmg-chk" ${this.damageEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Hasar
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                  <input type="checkbox" id="ws-pen-chk" ${this.penaltiesEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Cezalar
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                  <input type="checkbox" id="ws-wear-chk" ${this.tireWearEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Lastik Aşınması
+                </label>
+              </div>
             </div>
             <div class="wizard-summary-footer">
               <button class="wizard-back-btn" id="w3-back-btn">← GERİ</button>
@@ -1047,6 +1075,22 @@ export class MainMenu {
           saveUserPrefs({ weather: this.selectedWeather });
           this.renderView();
         });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#ws-col-chk')?.addEventListener('change', (e) => {
+        this.collisionsEnabled = (e.target as HTMLInputElement).checked;
+        saveUserPrefs({ collisionsEnabled: this.collisionsEnabled });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#ws-dmg-chk')?.addEventListener('change', (e) => {
+        this.damageEnabled = (e.target as HTMLInputElement).checked;
+        saveUserPrefs({ damageEnabled: this.damageEnabled });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#ws-pen-chk')?.addEventListener('change', (e) => {
+        this.penaltiesEnabled = (e.target as HTMLInputElement).checked;
+        saveUserPrefs({ penaltiesEnabled: this.penaltiesEnabled });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#ws-wear-chk')?.addEventListener('change', (e) => {
+        this.tireWearEnabled = (e.target as HTMLInputElement).checked;
+        saveUserPrefs({ tireWearEnabled: this.tireWearEnabled });
       });
       return;
     }
@@ -1101,13 +1145,16 @@ export class MainMenu {
                 ${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${this.wizardHostAiCount === n ? 'selected' : ''}>${n} AI</option>`).join('')}
               </select>
               <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-                <input type="checkbox" id="wh-dmg-chk" ${this.wizardHostDamage ? 'checked' : ''} style="accent-color:#e10600;" /> Hasar
+                <input type="checkbox" id="wh-col-chk" ${this.collisionsEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Çarpışmalar
               </label>
               <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-                <input type="checkbox" id="wh-pen-chk" ${this.wizardHostPenalties ? 'checked' : ''} style="accent-color:#e10600;" /> Cezalar
+                <input type="checkbox" id="wh-dmg-chk" ${this.damageEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Hasar
               </label>
               <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-                <input type="checkbox" id="wh-wear-chk" ${this.wizardHostTireWear ? 'checked' : ''} style="accent-color:#e10600;" /> Lastik Aşınması
+                <input type="checkbox" id="wh-pen-chk" ${this.penaltiesEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Cezalar
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                <input type="checkbox" id="wh-wear-chk" ${this.tireWearEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Lastik Aşınması
               </label>
             </div>
             ${this.mpStatusText ? `<div class="mp-status-note ${this.mpStatusOk ? 'ok' : ''}">${this.mpStatusText}</div>` : ''}
@@ -1152,14 +1199,21 @@ export class MainMenu {
     this.stageEl.querySelector<HTMLSelectElement>('#wh-aicount-sel')?.addEventListener('change', (e) => {
       this.wizardHostAiCount = parseInt((e.target as HTMLSelectElement).value, 10);
     });
+    this.stageEl.querySelector<HTMLInputElement>('#wh-col-chk')?.addEventListener('change', (e) => {
+      this.collisionsEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ collisionsEnabled: this.collisionsEnabled });
+    });
     this.stageEl.querySelector<HTMLInputElement>('#wh-dmg-chk')?.addEventListener('change', (e) => {
-      this.wizardHostDamage = (e.target as HTMLInputElement).checked;
+      this.damageEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ damageEnabled: this.damageEnabled });
     });
     this.stageEl.querySelector<HTMLInputElement>('#wh-pen-chk')?.addEventListener('change', (e) => {
-      this.wizardHostPenalties = (e.target as HTMLInputElement).checked;
+      this.penaltiesEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ penaltiesEnabled: this.penaltiesEnabled });
     });
     this.stageEl.querySelector<HTMLInputElement>('#wh-wear-chk')?.addEventListener('change', (e) => {
-      this.wizardHostTireWear = (e.target as HTMLInputElement).checked;
+      this.tireWearEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ tireWearEnabled: this.tireWearEnabled });
     });
 
     this.stageEl.querySelector('#w3-create-room-btn')?.addEventListener('click', async () => {
@@ -1177,9 +1231,10 @@ export class MainMenu {
           totalLaps: this.selectedLapCount,
           aiCount: this.wizardHostAiEnabled ? this.wizardHostAiCount : 0,
           aiDifficulty: this.selectedDifficulty,
-          damageEnabled: this.wizardHostDamage,
-          penaltiesEnabled: this.wizardHostPenalties,
-          tireWearEnabled: this.wizardHostTireWear,
+          collisionsEnabled: this.collisionsEnabled,
+          damageEnabled: this.damageEnabled,
+          penaltiesEnabled: this.penaltiesEnabled,
+          tireWearEnabled: this.tireWearEnabled,
         });
         this.mpStatusText = `Oda kuruldu! Kod: ${res.roomCode}`;
         this.mpStatusOk = true;
@@ -1211,7 +1266,7 @@ export class MainMenu {
         (item) => `
       <button class="track-row ${item.id === this.selectedCircuitId ? 'selected' : ''}" data-circuit-id="${item.id}">
         <div>
-          <div class="track-row-name">${item.featured ? '<span class="featured-mark">●</span>' : ''}${item.nameTr}</div>
+          <div class="track-row-name">${item.id === 'gb-1948' ? '<span class="track-star-gold">★</span>' : item.featured ? '<span class="track-star-gold">★</span>' : ''}${item.nameTr}${item.id === 'gb-1948' ? '<span class="track-special-badge">3D ÖZEL</span>' : ''}</div>
           <div class="track-row-meta">${item.countryTr} · ${(item.lengthMeters / 1000).toFixed(2)} KM · ${item.turns} Viraj</div>
         </div>
         <span class="track-row-biome">${BIOME_LABELS_TR[item.biome]}</span>
@@ -1414,12 +1469,46 @@ export class MainMenu {
             </div>
             <div class="setup-slider-item">
               <span>Fren Bas.: <b id="sv-bp">%${Math.round(setup.brakePressure * 100)}</b></span>
-              <input type="range" id="sl-bp" min="0.75" max="1.0" step="0.01" value="${setup.brakePressure}" />
+              <input type="range" id="sl-bp" min="0.70" max="1.05" step="0.01" value="${setup.brakePressure}" />
+            </div>
+          </div>
+          <div class="setup-preview-bars">
+            <div class="setup-perf-item">
+              <div style="display:flex;justify-content:space-between;"><span>Maks Hız</span><b id="sp-spd-val">0</b></div>
+              <div class="setup-perf-track"><div class="setup-perf-fill" id="sp-spd-bar" style="background:#38bdf8;"></div></div>
+            </div>
+            <div class="setup-perf-item">
+              <div style="display:flex;justify-content:space-between;"><span>Viraj Tutuşu</span><b id="sp-grp-val">0</b></div>
+              <div class="setup-perf-track"><div class="setup-perf-fill" id="sp-grp-bar" style="background:#22c55e;"></div></div>
+            </div>
+            <div class="setup-perf-item">
+              <div style="display:flex;justify-content:space-between;"><span>Fren Gücü</span><b id="sp-brk-val">0</b></div>
+              <div class="setup-perf-track"><div class="setup-perf-fill" id="sp-brk-bar" style="background:#e10600;"></div></div>
             </div>
           </div>
         </div>
       </div>
     `;
+
+    const updateSetupBars = (s: CarSetupConfig): void => {
+      const avgWing = (s.frontWing + s.rearWing) * 0.5;
+      const spdPct = Math.round(Math.max(25, Math.min(100, 100 - (avgWing - 1) * 5.8 + (s.rideHeight - 5) * 0.8)));
+      const grpPct = Math.round(Math.max(25, Math.min(100, 38 + (avgWing - 1) * 5.6 + (10 - s.rideHeight) * 1.1 + (s.suspensionStiffness - 5) * 0.9)));
+      const brkPct = Math.round(Math.max(25, Math.min(100, ((s.brakePressure - 0.65) / 0.4) * 100)));
+      const spdVal = this.stageEl.querySelector('#sp-spd-val');
+      const spdBar = this.stageEl.querySelector<HTMLElement>('#sp-spd-bar');
+      const grpVal = this.stageEl.querySelector('#sp-grp-val');
+      const grpBar = this.stageEl.querySelector<HTMLElement>('#sp-grp-bar');
+      const brkVal = this.stageEl.querySelector('#sp-brk-val');
+      const brkBar = this.stageEl.querySelector<HTMLElement>('#sp-brk-bar');
+      if (spdVal) spdVal.textContent = `%${spdPct}`;
+      if (spdBar) spdBar.style.width = `${spdPct}%`;
+      if (grpVal) grpVal.textContent = `%${grpPct}`;
+      if (grpBar) grpBar.style.width = `${grpPct}%`;
+      if (brkVal) brkVal.textContent = `%${brkPct}`;
+      if (brkBar) brkBar.style.width = `${brkPct}%`;
+    };
+    updateSetupBars(setup);
 
     this.stageEl.querySelectorAll<HTMLButtonElement>('[data-setup-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1436,7 +1525,9 @@ export class MainMenu {
         const v = parseFloat(sl.value);
         const cur = this.getSetupForCircuit(this.selectedCircuitId);
         apply(cur, v);
-        this.saveSetupForCircuit(this.selectedCircuitId, clampCarSetup(cur));
+        const clamped = clampCarSetup(cur);
+        this.saveSetupForCircuit(this.selectedCircuitId, clamped);
+        updateSetupBars(clamped);
         if (lbl) lbl.textContent = fmt(v);
       });
     };
@@ -1863,7 +1954,21 @@ export class MainMenu {
             <button class="pause-mini-btn" id="champ-reset-btn">Yeni Sezon</button>
           </div>
           <div class="ms-scroll">${roundRows}</div>
-          <div style="padding:12px 14px;border-top:1px solid rgba(255,255,255,0.1);">
+          <div style="padding:12px 14px;border-top:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11px;justify-content:center;">
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="ch-col-chk" ${this.collisionsEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Çarpışmalar
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="ch-dmg-chk" ${this.damageEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Hasar
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="ch-pen-chk" ${this.penaltiesEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Cezalar
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="ch-wear-chk" ${this.tireWearEnabled ? 'checked' : ''} style="accent-color:#e10600;" /> Lastik Aş.
+              </label>
+            </div>
             ${
               curRound
                 ? `<button class="mp-btn primary" id="champ-next-btn" style="width:100%;">SIRADAKİ YARIŞA ÇIK (${curRound.round}/8 • ${curRound.nameTr})</button>`
@@ -1902,6 +2007,23 @@ export class MainMenu {
       this.renderChampionshipTab();
     });
 
+    this.stageEl.querySelector<HTMLInputElement>('#ch-col-chk')?.addEventListener('change', (e) => {
+      this.collisionsEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ collisionsEnabled: this.collisionsEnabled });
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ch-dmg-chk')?.addEventListener('change', (e) => {
+      this.damageEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ damageEnabled: this.damageEnabled });
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ch-pen-chk')?.addEventListener('change', (e) => {
+      this.penaltiesEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ penaltiesEnabled: this.penaltiesEnabled });
+    });
+    this.stageEl.querySelector<HTMLInputElement>('#ch-wear-chk')?.addEventListener('change', (e) => {
+      this.tireWearEnabled = (e.target as HTMLInputElement).checked;
+      saveUserPrefs({ tireWearEnabled: this.tireWearEnabled });
+    });
+
     this.stageEl.querySelector('#champ-next-btn')?.addEventListener('click', () => {
       if (!curRound) return;
       const feature = this.getCircuitFeatureById(curRound.circuitId) ?? this.getDefaultFeature();
@@ -1919,6 +2041,10 @@ export class MainMenu {
         sessionMode: 'race',
         lapCount: curRound.laps,
         aiDifficulty: st.difficulty,
+        collisionsEnabled: this.collisionsEnabled,
+        damageEnabled: this.damageEnabled,
+        penaltiesEnabled: this.penaltiesEnabled,
+        tireWearEnabled: this.tireWearEnabled,
         quality: this.selectedQuality,
         masterVolume: this.masterVolume,
         isChampionship: true,
@@ -2106,11 +2232,12 @@ export class MainMenu {
     ).join('');
 
     const shortClassTag = (vcId: string): string => {
+      if (vcId === 'classic_v8') return 'V8';
       if (vcId === 'classic_v10') return 'V10';
       if (vcId === 'classic_v12') return 'V12';
       if (vcId === 'electric_fe') return 'GEN3';
       if (vcId === 'safety_gt') return 'GT GÜVENLİK';
-      return 'AF26';
+      return 'V6 27';
     };
 
     const playerRows = snap.players
@@ -2219,6 +2346,9 @@ export class MainMenu {
 
             <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;padding:6px 10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:2px;">
               <label style="display:inline-flex;align-items:center;gap:5px;cursor:${isHost ? 'pointer' : 'default'};">
+                <input type="checkbox" id="mp-col-chk" ${snap.collisionsEnabled ? 'checked' : ''} ${isHost ? '' : 'disabled'} style="accent-color:#e10600;" /> Çarpışmalar
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:${isHost ? 'pointer' : 'default'};">
                 <input type="checkbox" id="mp-dmg-chk" ${snap.damageEnabled ? 'checked' : ''} ${isHost ? '' : 'disabled'} style="accent-color:#e10600;" /> Hasar
               </label>
               <label style="display:inline-flex;align-items:center;gap:5px;cursor:${isHost ? 'pointer' : 'default'};">
@@ -2310,6 +2440,9 @@ export class MainMenu {
         this.mpClient.updateSettings({
           aiDifficulty: (e.target as HTMLSelectElement).value as AiDifficulty,
         });
+      });
+      this.stageEl.querySelector<HTMLInputElement>('#mp-col-chk')?.addEventListener('change', (e) => {
+        this.mpClient.updateSettings({ collisionsEnabled: (e.target as HTMLInputElement).checked });
       });
       this.stageEl.querySelector<HTMLInputElement>('#mp-dmg-chk')?.addEventListener('change', (e) => {
         this.mpClient.updateSettings({ damageEnabled: (e.target as HTMLInputElement).checked });

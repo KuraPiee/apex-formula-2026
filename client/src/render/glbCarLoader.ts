@@ -32,6 +32,8 @@ export interface GlbCarProfile {
   rearWingMinY: number;
   /** Max |X| for rearWing triangles so rear tires never mix in */
   rearWingMaxAbsX: number;
+  /** Optional flag for GT Safety Car (skip front/rear wing formula bounds if needed) */
+  isSafetyCar?: boolean;
 }
 
 export interface GlbPartStats {
@@ -58,10 +60,11 @@ export interface ArticulatedGlbCar {
 }
 
 /**
- * Exact inspected & measured GLB normalization + wheel/wing partition profiles.
- * All 5 Sketchfab archives are Y-up world space with nose facing +Z -> rotated Math.PI to face -Z.
+ * Exact inspected & measured GLB normalization + cylindrical wheel/wing partition profiles
+ * for all 15 real 3D cars (all Y-up, nose +Z -> rotated Math.PI to face -Z forward).
  */
 export const GLB_MODEL_PROFILES: Record<string, GlbCarProfile> = {
+  // === 2027 Hibrit V6 (All 10 teams mapped to real 3D GLBs!) ===
   'car_2026_red.glb': {
     file: 'car_2026_red.glb',
     targetLengthM: 5.45,
@@ -101,6 +104,127 @@ export const GLB_MODEL_PROFILES: Record<string, GlbCarProfile> = {
     rearWingMinY: -0.14,
     rearWingMaxAbsX: 0.56,
   },
+  'car_mcl35m.glb': {
+    file: 'car_mcl35m.glb',
+    targetLengthM: 5.45,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.56, innerX: 0.60, radius: 0.36 },
+    rearWheel: { z: 2.00, innerX: 0.52, radius: 0.37 },
+    frontWingMaxZ: -1.94,
+    frontWingMaxY: 0.12,
+    rearWingMinZ: 2.06,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.55,
+  },
+  'car_amr25.glb': {
+    file: 'car_amr25.glb',
+    targetLengthM: 5.45,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.44, innerX: 0.59, radius: 0.37 },
+    rearWheel: { z: 2.05, innerX: 0.52, radius: 0.38 },
+    frontWingMaxZ: -1.86,
+    frontWingMaxY: 0.14,
+    rearWingMinZ: 2.10,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.56,
+  },
+  'car_2023_w14.glb': {
+    file: 'car_2023_w14.glb',
+    targetLengthM: 5.45,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.46, innerX: 0.63, radius: 0.37 },
+    rearWheel: { z: 2.09, innerX: 0.56, radius: 0.38 },
+    frontWingMaxZ: -1.88,
+    frontWingMaxY: 0.14,
+    rearWingMinZ: 2.12,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.58,
+  },
+  'car_2024_rb20.glb': {
+    file: 'car_2024_rb20.glb',
+    targetLengthM: 5.45,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.40, innerX: 0.63, radius: 0.37 },
+    rearWheel: { z: 2.13, innerX: 0.57, radius: 0.38 },
+    frontWingMaxZ: -1.82,
+    frontWingMaxY: 0.14,
+    rearWingMinZ: 2.14,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.58,
+  },
+  'car_2018_sf71h.glb': {
+    file: 'car_2018_sf71h.glb',
+    targetLengthM: 5.45,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.58, innerX: 0.60, radius: 0.36 },
+    rearWheel: { z: 1.98, innerX: 0.51, radius: 0.37 },
+    frontWingMaxZ: -1.96,
+    frontWingMaxY: 0.12,
+    rearWingMinZ: 2.05,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.54,
+  },
+  'car_2025_williams.glb': {
+    file: 'car_2025_williams.glb',
+    targetLengthM: 5.45,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -0.80, innerX: 0.52, radius: 0.36 },
+    rearWheel: { z: 1.13, innerX: 0.52, radius: 0.37 },
+    frontWingMaxZ: -1.35,
+    frontWingMaxY: 0.12,
+    rearWingMinZ: 1.65,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.56,
+  },
+  'car_2022_w13.glb': {
+    file: 'car_2022_w13.glb',
+    targetLengthM: 5.45,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.45, innerX: 0.66, radius: 0.37 },
+    rearWheel: { z: 2.05, innerX: 0.54, radius: 0.38 },
+    frontWingMaxZ: -1.86,
+    frontWingMaxY: 0.14,
+    rearWingMinZ: 2.08,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.56,
+  },
+
+  // === Classic V8 (2006–2013) ===
+  'car_2010_rb6.glb': {
+    file: 'car_2010_rb6.glb',
+    targetLengthM: 5.15,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.48, innerX: 0.58, radius: 0.36 },
+    rearWheel: { z: 1.95, innerX: 0.53, radius: 0.37 },
+    frontWingMaxZ: -1.86,
+    frontWingMaxY: 0.14,
+    rearWingMinZ: 2.02,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.54,
+  },
+  'car_2006_rb2.glb': {
+    file: 'car_2006_rb2.glb',
+    targetLengthM: 5.05,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.53, innerX: 0.59, radius: 0.36 },
+    rearWheel: { z: 1.85, innerX: 0.55, radius: 0.37 },
+    frontWingMaxZ: -1.91,
+    frontWingMaxY: 0.14,
+    rearWingMinZ: 1.94,
+    rearWingMinY: -0.12,
+    rearWingMaxAbsX: 0.56,
+  },
+
+  // === Classic V10 & V12 ===
   'car_2005_v10.glb': {
     file: 'car_2005_v10.glb',
     targetLengthM: 5.05,
@@ -127,15 +251,60 @@ export const GLB_MODEL_PROFILES: Record<string, GlbCarProfile> = {
     rearWingMinY: -0.12,
     rearWingMaxAbsX: 0.54,
   },
+
+  // === SLS GT Safety Car ===
+  'car_sls_safety.glb': {
+    file: 'car_sls_safety.glb',
+    targetLengthM: 4.65,
+    rotationYRad: Math.PI,
+    groundY: -0.34,
+    frontWheel: { z: -1.38, innerX: 0.66, radius: 0.36 },
+    rearWheel: { z: 1.31, innerX: 0.64, radius: 0.36 },
+    frontWingMaxZ: -1.92,
+    frontWingMaxY: -0.05,
+    rearWingMinZ: 1.82,
+    rearWingMinY: 0.25,
+    rearWingMaxAbsX: 0.85,
+    isSafetyCar: true,
+  },
 };
 
 export function resolveGlbModelKey(vehicleClass: VehicleClassId, teamId: string): string | null {
+  if (vehicleClass === 'safety_gt') return 'car_sls_safety.glb';
   if (vehicleClass === 'classic_v10') return 'car_2005_v10.glb';
   if (vehicleClass === 'classic_v12') return 'car_2010_silver.glb';
+  if (vehicleClass === 'classic_v8') {
+    if (teamId === 'kizil-oklar' || teamId === 'solstice' || teamId === 'meridian') {
+      return 'car_2006_rb2.glb';
+    }
+    if (teamId === 'borealis') return 'car_2010_silver.glb';
+    return 'car_2010_rb6.glb';
+  }
   if (vehicleClass === 'af26') {
-    if (teamId === 'kizil-oklar') return 'car_2026_red.glb';
-    if (teamId === 'borealis' || teamId === 'obsidian') return 'car_2026_silver.glb';
-    if (teamId === 'cobalt' || teamId === 'alabaster') return 'car_2026_navy.glb';
+    switch (teamId) {
+      case 'kizil-oklar':
+        return 'car_2026_red.glb';
+      case 'borealis':
+        return 'car_2026_silver.glb';
+      case 'cobalt':
+        return 'car_2026_navy.glb';
+      case 'solstice':
+        return 'car_mcl35m.glb';
+      case 'valerian':
+        return 'car_amr25.glb';
+      case 'obsidian':
+        return 'car_2023_w14.glb';
+      case 'aurelia':
+        return 'car_2024_rb20.glb';
+      case 'meridian':
+        return 'car_2018_sf71h.glb';
+      case 'alabaster':
+        return 'car_2025_williams.glb';
+      case 'stratos':
+        return 'car_2022_w13.glb';
+      default:
+        return 'car_2026_red.glb';
+    }
   }
   return null;
 }
@@ -194,7 +363,6 @@ function classifyTriangle(
   const rw = profile.rearWheel;
   const absX = Math.abs(cx);
 
-  // 1. Exact cylindrical wheel checks FIRST so tires/rims never mix into wings/chassis
   const fCenterY = profile.groundY + fw.radius;
   const dfz = cz - fw.z;
   const dfy = cy - fCenterY;
@@ -209,12 +377,10 @@ function classifyTriangle(
     return cx < 0 ? 'rl' : 'rr';
   }
 
-  // 2. Front wing (ahead of front tires & low to ground)
   if (cz <= profile.frontWingMaxZ && cy <= profile.frontWingMaxY) {
     return 'fw';
   }
 
-  // 3. Rear wing (behind rear axle, excluding rear tires)
   if (cz >= profile.rearWingMinZ && cy >= profile.rearWingMinY && absX <= profile.rearWingMaxAbsX) {
     return 'rw';
   }
@@ -283,11 +449,6 @@ function buildBucketGeometry(
   return out;
 }
 
-/**
- * Normalizes a loaded GLB scene to (-Z forward, groundY = -0.34, targetLengthM),
- * then splits every mesh by triangle centroid into articulated FL/FR/RL/RR wheels,
- * detachable frontWing/rearWing groups, and chassisGroup.
- */
 function buildArticulatedGlbRig(raw: THREE.Group, profile: GlbCarProfile): ArticulatedGlbCar {
   raw.rotation.set(0, profile.rotationYRad, 0);
   raw.updateMatrixWorld(true);
@@ -337,7 +498,6 @@ function buildArticulatedGlbRig(raw: THREE.Group, profile: GlbCarProfile): Artic
   const v2 = new THREE.Vector3();
   const normalMatrix = new THREE.Matrix3();
 
-  // Collect meshes first so traversing doesn't mutate live scene graph mid-walk
   const sourceMeshes: THREE.Mesh[] = [];
   raw.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -357,7 +517,6 @@ function buildArticulatedGlbRig(raw: THREE.Group, profile: GlbCarProfile): Artic
     const posAttr = geo.getAttribute('position');
     if (!posAttr) continue;
 
-    // Handle multi-material groups safely (only split per-material geometry slice)
     const indexAttr = geo.getIndex();
     const groups = geo.groups && geo.groups.length > 0 && Array.isArray(mat)
       ? geo.groups
@@ -429,7 +588,6 @@ function buildArticulatedGlbRig(raw: THREE.Group, profile: GlbCarProfile): Artic
     }
   }
 
-  // Re-center each wheel bucket onto its exact hub center so spinning & steering have zero wobble
   const wheelKeys: readonly ['fl', 'fr', 'rl', 'rr'] = ['fl', 'fr', 'rl', 'rr'];
   const wheelPivots: THREE.Group[] = [];
   const wheelSpinners: THREE.Group[] = [];
@@ -474,7 +632,6 @@ function buildArticulatedGlbRig(raw: THREE.Group, profile: GlbCarProfile): Artic
     wheelSpinners.push(spinner);
     wheelBaseY.push(hubCenter.y);
 
-    // Broken hub axle stub (revealed only when this GLB wheel detaches in a crash)
     const stub = new THREE.Group();
     const stubMesh = new THREE.Mesh(stubAssets.geo, stubAssets.mat);
     stubMesh.position.set(hubCenter.x + (isLeft ? 0.14 : -0.14), hubCenter.y, hubCenter.z);
@@ -507,7 +664,6 @@ function buildArticulatedGlbRig(raw: THREE.Group, profile: GlbCarProfile): Artic
 
 function cloneArticulatedRig(master: ArticulatedGlbCar): ArticulatedGlbCar {
   const root = master.root.clone(true);
-  // Locate cloned structural groups by predictable order/names
   const wheelKeys: readonly ['fl', 'fr', 'rl', 'rr'] = ['fl', 'fr', 'rl', 'rr'];
   const wheelPivots: THREE.Group[] = [];
   const wheelSpinners: THREE.Group[] = [];
@@ -547,10 +703,6 @@ function cloneArticulatedRig(master: ArticulatedGlbCar): ArticulatedGlbCar {
   };
 }
 
-/**
- * Loads, Draco-decodes, normalizes, splits into articulated FL/FR/RL/RR wheels + detachable
- * front/rear wings, and caches a real `.glb` Formula car model.
- */
 export async function loadArticulatedGlbCar(modelKey: string): Promise<ArticulatedGlbCar | null> {
   const profile = GLB_MODEL_PROFILES[modelKey];
   if (!profile) return null;

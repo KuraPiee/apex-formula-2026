@@ -30,6 +30,10 @@ export interface UserPrefs {
   invertBrake: boolean;
   radioEnabled: boolean;
   touchEnabled: boolean;
+  collisionsEnabled: boolean;
+  damageEnabled: boolean;
+  penaltiesEnabled: boolean;
+  tireWearEnabled: boolean;
   customServerUrl?: string;
 }
 
@@ -56,6 +60,10 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
   invertBrake: true,
   radioEnabled: true,
   touchEnabled: false,
+  collisionsEnabled: true,
+  damageEnabled: true,
+  penaltiesEnabled: true,
+  tireWearEnabled: true,
 };
 
 type PrefsSyncHandler = (prefs: UserPrefs) => void;

@@ -29,6 +29,7 @@ export interface MultiplayerJoinOptions {
   damageEnabled?: boolean;
   penaltiesEnabled?: boolean;
   tireWearEnabled?: boolean;
+  collisionsEnabled?: boolean;
 }
 
 export interface RoomSettingsPartial {
@@ -41,6 +42,7 @@ export interface RoomSettingsPartial {
   damageEnabled?: boolean;
   penaltiesEnabled?: boolean;
   tireWearEnabled?: boolean;
+  collisionsEnabled?: boolean;
 }
 
 export interface LocalCarNetState {
@@ -107,6 +109,7 @@ export interface RoomStateSnapshot {
   damageEnabled: boolean;
   penaltiesEnabled: boolean;
   tireWearEnabled: boolean;
+  collisionsEnabled: boolean;
   players: NetPlayerSnapshot[];
   chat: NetChatMessage[];
 }
@@ -122,6 +125,7 @@ export interface RaceStartConfig {
   damageEnabled: boolean;
   penaltiesEnabled: boolean;
   tireWearEnabled: boolean;
+  collisionsEnabled: boolean;
   startedAt: number;
 }
 
@@ -155,6 +159,7 @@ interface RawRaceState {
   damageEnabled?: boolean;
   penaltiesEnabled?: boolean;
   tireWearEnabled?: boolean;
+  collisionsEnabled?: boolean;
   players?: Map<string, Partial<NetPlayerSnapshot>> | Record<string, Partial<NetPlayerSnapshot>>;
   chat?: ArrayLike<Partial<NetChatMessage>>;
 }
@@ -563,6 +568,7 @@ export class MultiplayerClient {
         damageEnabled: raw.damageEnabled !== false,
         penaltiesEnabled: raw.penaltiesEnabled !== false,
         tireWearEnabled: raw.tireWearEnabled !== false,
+        collisionsEnabled: raw.collisionsEnabled !== false,
         players: extractPlayers(raw),
         chat: extractChat(raw),
       };

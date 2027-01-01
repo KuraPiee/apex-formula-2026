@@ -109,6 +109,8 @@ export interface PowertrainState {
   overtakeEnergyUsedMj: number;
   overtakeEnergyLimitMj: number;
   limiterActive: boolean;
+  /** Exhaust flame / backfire pulse intensity [0..1] (0 for electric) */
+  exhaustBackfire: number;
 }
 
 export interface CarTelemetry {

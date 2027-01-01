@@ -140,6 +140,7 @@ const MAX_LANE_CHANGE_SPEED = 2.6; // m/s smooth non-zig-zag steering cap
 const START_HOLD_LANE_METERS = 110; // hold grid lane cleanly off the start
 const AI_ALLOWED_CLASSES: readonly VehicleClassId[] = [
   'af26',
+  'classic_v8',
   'classic_v10',
   'classic_v12',
   'electric_fe',
@@ -691,13 +692,15 @@ export class AiDriverManager {
         const classBoost =
           car.vehicleClass === 'classic_v10'
             ? 1.04
-            : car.vehicleClass === 'classic_v12'
-              ? 1.02
-              : car.vehicleClass === 'electric_fe'
-                ? car.speedMs < 32
-                  ? 1.1
-                  : 0.96
-                : 1.0;
+            : car.vehicleClass === 'classic_v8'
+              ? 1.03
+              : car.vehicleClass === 'classic_v12'
+                ? 1.02
+                : car.vehicleClass === 'electric_fe'
+                  ? car.speedMs < 32
+                    ? 1.1
+                    : 0.96
+                  : 1.0;
         const launchBoost = car.speedMs < 24 ? diff.reactionBoost : 1.0;
         const accel = diff.accelMs2 * dragFactor * launchBoost * classBoost;
         car.speedMs = Math.min(targetSpeed, car.speedMs + accel * safeDt);

@@ -94,7 +94,7 @@ function createPitBoxTexture(): THREE.CanvasTexture {
   ctx.font = '900 48px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('APEX PIT BOX', 256, 128);
+  ctx.fillText('KURAPIE PIT BOX', 256, 128);
   ctx.fillStyle = '#f59e0b';
   ctx.font = '900 54px system-ui, sans-serif';
   ctx.fillText('DUR', 256, 560);
@@ -1169,7 +1169,7 @@ export class TrackRenderer {
       const pts = side === -1 ? this.leftBarrierPts : this.rightBarrierPts;
       const valid = side === -1 ? this.leftBarrierValid : this.rightBarrierValid;
 
-      // Visual inner barrier ribbon with Apex 2026 sponsor texture
+      // Visual inner barrier ribbon with Kurapie 27 sponsor texture
       const verts = new Float32Array((n + 1) * 2 * 3);
       const uvs = new Float32Array((n + 1) * 2 * 2);
       const idx: number[] = [];
@@ -1396,9 +1396,9 @@ export class TrackRenderer {
       frameGroup.add(d1, d2);
     }
 
-    // Illuminated APEX 2026 banner on both faces
+    // Illuminated KURAPIE 27 banner on both faces
     const bannerTex = this.trackTex(
-      createTextBannerTexture('APEX 2026', this.circuit.name.toUpperCase(), '#090d16', '#00d1ff'),
+      createTextBannerTexture('KURAPIE 27', this.circuit.name.toUpperCase(), '#090d16', '#00d1ff'),
     );
     const bannerMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -1754,7 +1754,7 @@ export class TrackRenderer {
 
     // Roof paddock branding sign facing track (clean motorsport red accent)
     const paddockTex = this.trackTex(
-      createTextBannerTexture('APEX PADDOCK', 'VIP SUITES  •  PIT GARAGES', '#0b0c0e', '#e10600', '#f8fafc', 1024, 160),
+      createTextBannerTexture('KURAPIE PADDOCK', 'VIP SUITES  •  PIT GARAGES', '#0b0c0e', '#e10600', '#f8fafc', 1024, 160),
     );
     const signMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -1947,7 +1947,7 @@ export class TrackRenderer {
     }
 
     const pitWallTex = this.trackTex(
-      createTextBannerTexture('APEX PIT WALL', '80 KM/S  •  PİT ŞERİDİ', '#11161f', '#f59e0b', '#f8fafc', 512, 128),
+      createTextBannerTexture('KURAPIE PIT WALL', '80 KM/S  •  PİT ŞERİDİ', '#11161f', '#f59e0b', '#f8fafc', 512, 128),
     );
     const pitWallVisMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -2864,7 +2864,7 @@ export class TrackRenderer {
       if (id === 'us-2023') {
         // Giant Illuminated LED Sphere Landmark outside track bounds
         const sphereTex = this.trackTex(
-          createTextBannerTexture('APEX VEGAS', '2026 NIGHT GP', '#110a2e', '#ff2a85', '#00e5ff', 1024, 512),
+          createTextBannerTexture('KURAPIE VEGAS', '2027 NIGHT GP', '#110a2e', '#ff2a85', '#00e5ff', 1024, 512),
         );
         const sphereMat = this.trackMat(
           new THREE.MeshStandardMaterial({
@@ -3038,6 +3038,130 @@ export class TrackRenderer {
       spire.position.set(0, 31.8, 0);
       tower.add(base, glassTop, cap, spire);
       this.group.add(tower);
+      return;
+    }
+
+    if (id === 'gb-1948') {
+      // Dedicated Silverstone Iconic Landmarks (clean zero-z-fighting architectural suite):
+      // 1. Iconic Silverstone Wing slanted cantilevered roof accents framing the pit building
+      const s0 = samples[0];
+      const pitSide = this.circuit.profile.pitSide;
+      const wingGroup = new THREE.Group();
+      wingGroup.applyMatrix4(
+        sampleFrameMatrix(
+          new THREE.Vector3(s0.pos.x, s0.pos.y, s0.pos.z),
+          new THREE.Vector3(s0.right.x, s0.right.y, s0.right.z).normalize(),
+          new THREE.Vector3(s0.up.x, s0.up.y, s0.up.z).normalize(),
+          new THREE.Vector3(s0.tangent.x, s0.tangent.y, s0.tangent.z).normalize(),
+        ),
+      );
+      const wingMat = this.trackMat(
+        new THREE.MeshPhysicalMaterial({ color: '#dde5ed', roughness: 0.25, metalness: 0.45, clearcoat: 0.8 }),
+      );
+      const wingTrim = this.trackMat(new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.35 }));
+      const wingBaseX = pitSide * (s0.roadWidth * 0.5 + 18.5);
+      for (const wz of [-42, 42]) {
+        const blade = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(22, 1.35, 62)), wingMat);
+        blade.position.set(wingBaseX, 13.8, wz);
+        blade.rotation.z = pitSide * 0.14;
+        blade.rotation.y = wz < 0 ? 0.08 : -0.08;
+        const redEdge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.45, 1.4, 62.2)), wingTrim);
+        redEdge.position.set(wingBaseX - pitSide * 10.9, 12.2, wz);
+        redEdge.rotation.y = wz < 0 ? 0.08 : -0.08;
+        wingGroup.add(blade, redEdge);
+      }
+      this.group.add(wingGroup);
+
+      // 2. Trackside Silverstone Hotel opposite the Wing
+      const oppSide = (-pitSide) as -1 | 1;
+      const hx = s0.pos.x + s0.right.x * oppSide * (s0.roadWidth * 0.5 + s0.runoffWidth + 44);
+      const hz = s0.pos.z + s0.right.z * oppSide * (s0.roadWidth * 0.5 + s0.runoffWidth + 44);
+      if (isClearOfTrack(spatial, hx, hz, 18)) {
+        const hotel = new THREE.Group();
+        hotel.position.set(hx, s0.pos.y, hz);
+        hotel.rotation.y = Math.atan2(-s0.tangent.x, -s0.tangent.z);
+        const hBody = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(22, 26, 76)),
+          this.trackMat(new THREE.MeshStandardMaterial({ color: '#1e2633', roughness: 0.48, metalness: 0.4 })),
+        );
+        hBody.position.set(0, 13, 0);
+        const hGlassMat = this.trackMat(
+          new THREE.MeshPhysicalMaterial({
+            color: '#102033',
+            emissive: new THREE.Color('#ffdca3'),
+            emissiveIntensity: this.weather === 'night' ? 0.5 : this.weather === 'sunset' ? 0.3 : 0.08,
+            roughness: 0.1,
+            metalness: 0.9,
+          }),
+        );
+        for (let fl = 0; fl < 4; fl++) {
+          const band = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(22.5, 2.4, 72)), hGlassMat);
+          band.position.set(0, 6.5 + fl * 5.4, 0);
+          hotel.add(band);
+        }
+        const hSignTex = this.trackTex(
+          createTextBannerTexture('SILVERSTONE', 'HOTEL  •  KURAPIE 27', '#0b0c0e', '#e10600', '#f8fafc', 512, 128),
+        );
+        const hSign = new THREE.Mesh(
+          this.trackGeo(new THREE.PlaneGeometry(34, 4.5)),
+          this.trackMat(new THREE.MeshStandardMaterial({ map: hSignTex, emissiveMap: hSignTex, emissive: '#ffffff', emissiveIntensity: 0.35 })),
+        );
+        hSign.position.set(oppSide * -11.4, 24.5, 0);
+        hSign.rotation.y = oppSide === 1 ? -Math.PI * 0.5 : Math.PI * 0.5;
+        hotel.add(hBody, hSign);
+        this.group.add(hotel);
+      }
+
+      // 3. Two Signature Silverstone Steel-Truss Pedestrian Overpass Bridges
+      const darkSteel = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.4, metalness: 0.8 }));
+      const bridgeSpecs: Array<{ frac: number; title: string }> = [
+        { frac: 0.28, title: 'MAGGOTTS  •  BECKETTS' },
+        { frac: 0.64, title: 'HANGAR STRAIGHT' },
+      ];
+      for (const spec of bridgeSpecs) {
+        const sp = samples[Math.floor(n * spec.frac)];
+        const bg = new THREE.Group();
+        bg.applyMatrix4(
+          sampleFrameMatrix(
+            new THREE.Vector3(sp.pos.x, sp.pos.y, sp.pos.z),
+            new THREE.Vector3(sp.right.x, sp.right.y, sp.right.z).normalize(),
+            new THREE.Vector3(sp.up.x, sp.up.y, sp.up.z).normalize(),
+            new THREE.Vector3(sp.tangent.x, sp.tangent.y, sp.tangent.z).normalize(),
+          ),
+        );
+        const span = sp.roadWidth * 0.5 + 4.8;
+        const pGeo = this.trackGeo(new THREE.BoxGeometry(2.0, 9.2, 4.0));
+        const pL = new THREE.Mesh(pGeo, darkSteel); pL.position.set(-span - 1.0, 4.6, 0);
+        const pR = new THREE.Mesh(pGeo, darkSteel); pR.position.set(span + 1.0, 4.6, 0);
+        const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(span * 2 + 2.4, 2.3, 3.8)), wingMat);
+        deck.position.set(0, 8.6, 0);
+        const tex = this.trackTex(createTextBannerTexture('SILVERSTONE', spec.title, '#0b1019', '#00d1ff', '#f8fafc', 512, 128));
+        const bMat = this.trackMat(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 }));
+        const sF = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(span * 1.8, 1.9)), bMat);
+        sF.position.set(0, 8.6, 1.94);
+        const sB = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(span * 1.8, 1.9)), bMat);
+        sB.rotation.y = Math.PI;
+        sB.position.set(0, 8.6, -1.94);
+        bg.add(pL, pR, deck, sF, sB);
+        this.group.add(bg);
+      }
+
+      // 4. BRDC Clubhouse Tower
+      const sClub = samples[Math.floor(n * 0.88)];
+      const cxClub = sClub.pos.x + sClub.right.x * oppSide * (sClub.roadWidth * 0.5 + sClub.runoffWidth + 24);
+      const czClub = sClub.pos.z + sClub.right.z * oppSide * (sClub.roadWidth * 0.5 + sClub.runoffWidth + 24);
+      if (isClearOfTrack(spatial, cxClub, czClub, 12)) {
+        const club = new THREE.Group();
+        club.position.set(cxClub, sClub.pos.y, czClub);
+        const cBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10, 18, 10)), wingMat);
+        cBase.position.set(0, 9, 0);
+        const cCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(12, 2.2, 12)), darkSteel);
+        cCap.position.set(0, 19, 0);
+        const cSpire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.28, 11, 6)), darkSteel);
+        cSpire.position.set(0, 25, 0);
+        club.add(cBase, cCap, cSpire);
+        this.group.add(club);
+      }
     }
   }
 

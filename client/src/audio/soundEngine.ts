@@ -135,8 +135,9 @@ interface TelemetryWithOptionalKerb {
  * - Subtle 135 ms stereo trackside `ConvolverNode` reverb (dry ~0.88 / wet ~0.16)
  * - Gentle tube-warmth `WaveShaperNode` soft-clipping & warm exhaust chest EQ
  * - Narrow equal-power band crossfade (outer 28% near midpoints) eliminating hollow flanging
- * - 5 distinct mastered engine voices:
+ * - 6 distinct mastered engine voices:
  *   - `v6_hybrid`:  `v8t_*` at `0.90x` + warm lead combustion + subtle `turbo_whine` / MGU-K undertone
+ *   - `v8_na`:      `v8t_*` at `1.16x` (`18,000 RPM`), `1.45 kHz +3.2 dB` NA bark, blown-diffuser pops
  *   - `v10_na`:     `v12_*` at `1.16x`, balanced `1.6 kHz` presence (no piercing screech), smooth `7.4 kHz` LP
  *   - `v12_na`:     `v12_*` natural open exhaust with lush chest warmth & overrun crackles
  *   - `v8_biturbo`: `v8t_*` deep muscular `0.66x` (`1,100–8,000 RPM`), `105 Hz +6 dB` V8 rumble,
@@ -197,6 +198,7 @@ export class SoundEngine {
   private currentEngineKind: EngineKind = 'v6_hybrid';
   private prevGear = 1;
   private prevThrottle = 0;
+  private prevBackfire = 0;
   private prevWheelCompressions: number[] = [0, 0, 0, 0];
   private turboSpool = 0;
   private manualKerbIntensity = 0;
@@ -285,7 +287,7 @@ export class SoundEngine {
       airShelf.gain.value = 0.6;
 
       const tubeWarmth = ctx.createWaveShaper();
-      tubeWarmth.curve = makeTubeWarmthCurve(1.65);
+      tubeWarmth.curve = makeTubeWarmthCurve(1.85);
       tubeWarmth.oversample = '2x';
 
       const engineLowpass = ctx.createBiquadFilter();
@@ -526,6 +528,7 @@ export class SoundEngine {
     this.turboSpool = 0;
     this.downshiftPopCount = 0;
     this.shiftCutUntil = 0;
+    this.prevBackfire = 0;
   }
 
   public getEngineKind(): EngineKind {
@@ -837,7 +840,7 @@ export class SoundEngine {
   }
 
   private updateCombustionSampleBank(
-    kind: 'v6_hybrid' | 'v10_na' | 'v12_na' | 'v8_biturbo',
+    kind: 'v6_hybrid' | 'v8_na' | 'v10_na' | 'v12_na' | 'v8_biturbo',
     t: CarTelemetry,
     rpm: number,
     rpmNorm: number,
@@ -852,9 +855,13 @@ export class SoundEngine {
 
     let bankRpm: number;
     let pitchMult: number;
-    const useV8Bank = kind === 'v6_hybrid' || kind === 'v8_biturbo';
+    const useV8Bank = kind === 'v6_hybrid' || kind === 'v8_na' || kind === 'v8_biturbo';
 
-    if (kind === 'v10_na') {
+    if (kind === 'v8_na') {
+      // 2006–2013 Klasik V8 (18,000 RPM) — crisp high NA bark + blown-diffuser overrun
+      bankRpm = 2400 + rpmNorm * 9200;
+      pitchMult = 1.16;
+    } else if (kind === 'v10_na') {
       // Screaming 2000s F1 V10 — warm balanced presence, zero harsh piercing spike
       bankRpm = 2200 + rpmNorm * 9800;
       pitchMult = 1.16;
@@ -883,7 +890,14 @@ export class SoundEngine {
     }
 
     // Mastered warm exhaust EQ per engine voice (no piercing 2.4 kHz screech)
-    if (kind === 'v10_na') {
+    if (kind === 'v8_na') {
+      this.engineLowShelf?.frequency.setTargetAtTime(140, now, 0.04);
+      this.engineLowShelf?.gain.setTargetAtTime(3.5, now, 0.04);
+      this.engineFormantPeak?.frequency.setTargetAtTime(1450, now, 0.04);
+      this.engineFormantPeak?.Q.setTargetAtTime(1.35, now, 0.04);
+      this.engineFormantPeak?.gain.setTargetAtTime(3.2, now, 0.04);
+      this.engineAirShelf?.gain.setTargetAtTime(0.8, now, 0.04);
+    } else if (kind === 'v10_na') {
       this.engineLowShelf?.frequency.setTargetAtTime(130, now, 0.04);
       this.engineLowShelf?.gain.setTargetAtTime(4.5, now, 0.04);
       this.engineFormantPeak?.frequency.setTargetAtTime(1600, now, 0.04);
@@ -913,6 +927,23 @@ export class SoundEngine {
       this.engineAirShelf?.gain.setTargetAtTime(0.2, now, 0.04);
     }
 
+    // Sync exhaust pop burst tightly with live 3D backfire signal from powertrain
+    const backfire = (t.powertrain as { exhaustBackfire?: number }).exhaustBackfire ?? 0;
+    if (backfire > 0.35 && this.prevBackfire <= 0.35) {
+      const bfPitch =
+        kind === 'v8_biturbo'
+          ? 0.64
+          : kind === 'v8_na'
+            ? 1.06
+            : kind === 'v10_na'
+              ? 1.16
+              : kind === 'v12_na'
+                ? 1.0
+                : 0.9;
+      this.playExhaustPop(0.7 + backfire * 0.45, bfPitch);
+    }
+    this.prevBackfire = backfire;
+
     // Gear shifts: crisp upshift ignition cut / braap + downshift exhaust crackle
     const gear = t.powertrain.gear;
     if (gear !== this.prevGear) {
@@ -921,6 +952,11 @@ export class SoundEngine {
           this.shiftCutUntil = now + 0.064;
           this.shiftCutDepth = 0.28;
           this.playExhaustPop(1.05, 0.68);
+        } else if (kind === 'v8_na') {
+          // Rapid 40 ms pneumatic seamless-shift crack
+          this.shiftCutUntil = now + 0.04;
+          this.shiftCutDepth = 0.18;
+          this.playExhaustPop(0.95, 1.08);
         } else if (kind === 'v10_na') {
           this.shiftCutUntil = now + 0.044;
           this.shiftCutDepth = 0.22;
@@ -941,6 +977,10 @@ export class SoundEngine {
           this.playExhaustPop(1.15, 0.62);
           this.downshiftPopCount = 4;
           this.nextDownshiftPopTime = now + 0.068;
+        } else if (kind === 'v8_na') {
+          this.playExhaustPop(1.05, 1.06);
+          this.downshiftPopCount = 3;
+          this.nextDownshiftPopTime = now + 0.058;
         } else {
           this.playExhaustPop(0.96, kind === 'v10_na' ? 1.18 : 1.02);
           this.downshiftPopCount = kind === 'v12_na' ? 3 : 2;
@@ -950,12 +990,16 @@ export class SoundEngine {
       this.prevGear = gear;
     }
 
-    // Overrun / lift-off crackles (aggressive deep AMG-style burble on v8_biturbo)
+    // Overrun / lift-off crackles (blown-diffuser v8_na & deep AMG v8_biturbo)
     if (throttleDrop > 0.24 && rpmNorm > 0.36 && speedKmh > 35) {
       if (kind === 'v8_biturbo') {
         this.playExhaustPop(1.1, 0.64);
         this.downshiftPopCount = Math.max(this.downshiftPopCount, 4);
         this.nextDownshiftPopTime = now + 0.062;
+      } else if (kind === 'v8_na') {
+        this.playExhaustPop(1.02, 1.05);
+        this.downshiftPopCount = Math.max(this.downshiftPopCount, 4);
+        this.nextDownshiftPopTime = now + 0.052;
       } else if (kind !== 'v6_hybrid') {
         this.playExhaustPop(0.78, kind === 'v10_na' ? 1.12 : 0.98);
         this.downshiftPopCount = Math.max(this.downshiftPopCount, kind === 'v12_na' ? 2 : 1);
@@ -968,41 +1012,76 @@ export class SoundEngine {
         const pitch =
           kind === 'v8_biturbo'
             ? 0.58 + Math.random() * 0.2
-            : (kind === 'v10_na' ? 1.1 : 0.95) + Math.random() * 0.18;
-        this.playExhaustPop(kind === 'v8_biturbo' ? 0.85 : 0.62, pitch);
+            : kind === 'v8_na'
+              ? 0.96 + Math.random() * 0.22
+              : (kind === 'v10_na' ? 1.1 : 0.95) + Math.random() * 0.18;
+        this.playExhaustPop(
+          kind === 'v8_biturbo' || kind === 'v8_na' ? 0.85 : 0.62,
+          pitch,
+        );
       }
       this.downshiftPopCount -= 1;
       this.nextDownshiftPopTime =
-        now + (kind === 'v8_biturbo' ? 0.065 : 0.072) + Math.random() * 0.045;
+        now + (kind === 'v8_na' ? 0.055 : kind === 'v8_biturbo' ? 0.065 : 0.072) + Math.random() * 0.04;
     }
 
     // Rev limiter stutter
     let cutMult = now < this.shiftCutUntil ? this.shiftCutDepth : 1.0;
     const limiterActive = t.powertrain.limiterActive || rpm >= maxRpm * 0.992;
     if (limiterActive && throttle > 0.25) {
-      const stutterHz = kind === 'v10_na' ? 32 : kind === 'v8_biturbo' ? 21 : 27;
+      const stutterHz = kind === 'v10_na' ? 32 : kind === 'v8_na' ? 30 : kind === 'v8_biturbo' ? 21 : 27;
       if (Math.sin(now * Math.PI * 2 * stutterHz) > 0.2) {
         cutMult *= 0.28;
       }
       if (now - this.lastLimiterPopTime > 0.09) {
         this.lastLimiterPopTime = now;
-        this.playExhaustPop(0.74, kind === 'v8_biturbo' ? 0.68 : kind === 'v10_na' ? 1.18 : 1.0);
+        this.playExhaustPop(
+          0.74,
+          kind === 'v8_biturbo' ? 0.68 : kind === 'v8_na' ? 1.08 : kind === 'v10_na' ? 1.18 : 1.0,
+        );
       }
     }
 
-    // Warm smooth lowpass ceiling (6.5–7.4 kHz for Formula, 5.6 kHz for GT V8)
-    const lpOff = kind === 'v10_na' ? 1480 : kind === 'v12_na' ? 1320 : kind === 'v8_biturbo' ? 860 : 940;
-    const lpFull = kind === 'v10_na' ? 7400 : kind === 'v12_na' ? 7000 : kind === 'v8_biturbo' ? 5600 : 6500;
+    // Warm smooth lowpass ceiling + exhilarating throttle-load dynamic punch
+    const lpOff =
+      kind === 'v10_na'
+        ? 1480
+        : kind === 'v8_na'
+          ? 1380
+          : kind === 'v12_na'
+            ? 1320
+            : kind === 'v8_biturbo'
+              ? 860
+              : 940;
+    const lpFull =
+      kind === 'v10_na'
+        ? 7400
+        : kind === 'v8_na'
+          ? 7350
+          : kind === 'v12_na'
+            ? 7000
+            : kind === 'v8_biturbo'
+              ? 5600
+              : 6500;
     this.engineLowpass?.frequency.setTargetAtTime(
-      Math.min(lpFull, lpOff + (lpFull - lpOff) * Math.pow(throttle, 0.72) + rpmNorm * 650),
+      Math.min(lpFull, lpOff + (lpFull - lpOff) * Math.pow(throttle, 0.7) + rpmNorm * 720),
       now,
-      0.03,
+      0.028,
     );
 
     const baseAmp =
-      kind === 'v8_biturbo' ? 0.56 : kind === 'v6_hybrid' ? 0.52 : kind === 'v12_na' ? 0.5 : 0.48;
-    const engineAmp = baseAmp * (0.6 + throttle * 0.52 + rpmNorm * 0.22) * cutMult;
-    this.engineMasterGain?.gain.setTargetAtTime(engineAmp, now, 0.024);
+      kind === 'v8_biturbo'
+        ? 0.58
+        : kind === 'v8_na'
+          ? 0.52
+          : kind === 'v6_hybrid'
+            ? 0.54
+            : kind === 'v12_na'
+              ? 0.52
+              : 0.5;
+    const engineAmp =
+      baseAmp * (0.5 + Math.pow(throttle, 0.85) * 0.64 + rpmNorm * 0.24) * cutMult;
+    this.engineMasterGain?.gain.setTargetAtTime(engineAmp, now, 0.022);
 
     // Turbo whine & MGU-K undertones (tasteful realistic levels — combustion leads!)
     if (kind === 'v6_hybrid' || kind === 'v8_biturbo') {

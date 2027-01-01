@@ -17,24 +17,24 @@ export const TIRE_COMPOUND_SPECS: Record<TireCompound, TireCompoundSpec> = {
     dryGrip: 1.07,
     wetGrip: 0.58,
     wearRate: 1.0,
-    optimalTempMinC: 82,
-    optimalTempMaxC: 106,
+    optimalTempMinC: 85,
+    optimalTempMaxC: 108,
   },
   medium: {
     id: 'medium',
     dryGrip: 1.01,
     wetGrip: 0.6,
     wearRate: 0.62,
-    optimalTempMinC: 82,
-    optimalTempMaxC: 106,
+    optimalTempMinC: 85,
+    optimalTempMaxC: 108,
   },
   hard: {
     id: 'hard',
     dryGrip: 0.96,
     wetGrip: 0.62,
     wearRate: 0.38,
-    optimalTempMinC: 82,
-    optimalTempMaxC: 106,
+    optimalTempMinC: 85,
+    optimalTempMaxC: 108,
   },
   inter: {
     id: 'inter',
@@ -71,6 +71,8 @@ export interface TireWheelSample {
   normalLoadN: number;
   slipRatio: number;
   slipAngleRad: number;
+  /** True when braking lock-up spikes heat & causes flat-spot wear */
+  locked?: boolean;
 }
 
 export const TIRE_BLANKET_TEMP_C = 78;
@@ -124,9 +126,11 @@ export function computeWheelTempGripFactor(
     return 1.0;
   }
   if (tempC < spec.optimalTempMinC) {
+    // Cold (<70°C) loses up to 18% grip down to 45°C
     const t = clamp((tempC - TIRE_MIN_TEMP_C) / Math.max(spec.optimalTempMinC - TIRE_MIN_TEMP_C, 1), 0, 1);
-    return 0.86 + t * 0.14;
+    return 0.82 + t * 0.18;
   }
+  // Overheating (>118°C) loses up to 16% grip up to 135°C
   const t = clamp((tempC - spec.optimalTempMaxC) / Math.max(TIRE_MAX_TEMP_C - spec.optimalTempMaxC, 1), 0, 1);
   return 1.0 - t * 0.16;
 }
@@ -174,17 +178,30 @@ export function stepTireState(
     const w = wheels[i];
     if (w.grounded && absSpeed > 0.5) {
       const loadNorm = clamp(w.normalLoadN / 4500, 0, 2.2);
-      const slipWork = Math.abs(w.slipRatio) * 1.4 + Math.abs(w.slipAngleRad) * 2.2;
+      const slipWork = Math.abs(w.slipRatio) * 1.4 + Math.abs(w.slipAngleRad) * 2.6;
+      const isLocked = Boolean(w.locked) && absSpeed > 8;
 
-      // Wear calibrated so soft tires drop ~8-12% over a hard 90s lap
+      // Overheating (>118°C) accelerates tire wear by 1.8x
+      const overheatWearMult = state.tempC[i] > 118 ? 1.8 : 1.0;
+
+      // Wear calibrated per corner: front-outside loads & slips heat/wear faster in turns;
+      // hard lock-up creates rapid flat-spot wear
       const baseWearRate = 0.00055 * speedNorm * loadNorm;
-      const slipWearRate = 0.0016 * slipWork * speedNorm * loadNorm;
-      const wetCoolingWearScale = isWetSurface && (state.compound === 'inter' || state.compound === 'wet') ? 0.85 : 1.0;
-      const deltaWear = (baseWearRate + slipWearRate) * spec.wearRate * wetCoolingWearScale * dt;
+      const slipWearRate = 0.0017 * slipWork * speedNorm * loadNorm;
+      const lockFlatSpotWear = isLocked ? 0.0085 * speedNorm : 0;
+      const wetCoolingWearScale =
+        isWetSurface && (state.compound === 'inter' || state.compound === 'wet') ? 0.85 : 1.0;
+      const deltaWear =
+        (baseWearRate + slipWearRate + lockFlatSpotWear) *
+        spec.wearRate *
+        overheatWearMult *
+        wetCoolingWearScale *
+        dt;
       state.wear[i] = clamp(state.wear[i] - deltaWear, 0, 1);
 
-      // Heating from rolling friction & slip work, balanced by convective cooling at speed
-      const heatRateC = (1.6 + slipWork * 28.0) * loadNorm * speedNorm;
+      // Heating from rolling friction, cornering slip & lock-up spikes, balanced by convective cooling
+      const lockHeatSpikeC = isLocked ? 24.0 * speedNorm : 0;
+      const heatRateC = (1.6 + slipWork * 30.0) * loadNorm * speedNorm + lockHeatSpikeC;
       const coolFactor = (isWetSurface ? 0.065 : 0.032) * (0.4 + speedNorm);
       const coolRateC = (state.tempC[i] - ambientC) * coolFactor;
       state.tempC[i] = clamp(state.tempC[i] + (heatRateC - coolRateC) * dt, TIRE_MIN_TEMP_C, TIRE_MAX_TEMP_C);

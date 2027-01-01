@@ -45,6 +45,7 @@ const BENCHMARK_DRIVERS: ReadonlyArray<{ nickname: string; teamId: string; offse
 
 const CLASS_BASE_MS: Readonly<Record<string, number>> = {
   af26: 84_500,
+  classic_v8: 83_400,
   classic_v10: 82_200,
   classic_v12: 86_900,
   electric_fe: 95_400,

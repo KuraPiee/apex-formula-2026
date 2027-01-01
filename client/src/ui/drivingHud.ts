@@ -128,6 +128,7 @@ export class DrivingHud {
   private tireNameEl!: HTMLElement;
   private tireStatsEl!: HTMLElement;
   private tireWearFillEl!: HTMLElement;
+  private tireCellEls: HTMLElement[] = [];
   private nextTireBtnEl!: HTMLButtonElement;
   private pitBtnEl!: HTMLButtonElement;
   private pitOverlayEl!: HTMLElement;
@@ -372,6 +373,12 @@ export class DrivingHud {
             <span class="tire-stats-text" id="hud-tire-stats">%100 · 88°C · 35 kg</span>
           </div>
           <div class="tire-wear-track"><div class="tire-wear-fill" id="hud-tire-wear-fill"></div></div>
+          <div class="tire-matrix">
+            <div class="tire-cell opt" id="hud-tc-0"><span class="tc-pos">FL</span><span class="tc-temp">88°</span><span class="tc-wear">%100</span></div>
+            <div class="tire-cell opt" id="hud-tc-1"><span class="tc-pos">FR</span><span class="tc-temp">88°</span><span class="tc-wear">%100</span></div>
+            <div class="tire-cell opt" id="hud-tc-2"><span class="tc-pos">RL</span><span class="tc-temp">88°</span><span class="tc-wear">%100</span></div>
+            <div class="tire-cell opt" id="hud-tc-3"><span class="tc-pos">RR</span><span class="tc-temp">88°</span><span class="tc-wear">%100</span></div>
+          </div>
           <div class="pit-btn-row">
             <button class="pit-mini-btn" id="hud-next-tire-btn">[K] SONRAKİ: S</button>
             <button class="pit-mini-btn" id="hud-pit-btn">[P] PİT</button>
@@ -489,6 +496,12 @@ export class DrivingHud {
     this.tireNameEl = this.root.querySelector('#hud-tire-name')!;
     this.tireStatsEl = this.root.querySelector('#hud-tire-stats')!;
     this.tireWearFillEl = this.root.querySelector('#hud-tire-wear-fill')!;
+    this.tireCellEls = [
+      this.root.querySelector('#hud-tc-0')!,
+      this.root.querySelector('#hud-tc-1')!,
+      this.root.querySelector('#hud-tc-2')!,
+      this.root.querySelector('#hud-tc-3')!,
+    ];
     this.nextTireBtnEl = this.root.querySelector('#hud-next-tire-btn')!;
     this.pitBtnEl = this.root.querySelector('#hud-pit-btn')!;
     this.pitOverlayEl = this.root.querySelector('#hud-pit-overlay')!;
@@ -573,8 +586,13 @@ export class DrivingHud {
       this.ersBlockEl.classList.add('hidden');
       this.naInfoEl.classList.remove('hidden');
       this.naInfoEl.textContent = `4.0L V8 BİTURBO · ${Math.round(t.powertrain.maxRpm)} RPM`;
-    } else if (t.engineKind === 'v10_na' || t.engineKind === 'v12_na') {
-      const lbl = t.engineKind === 'v10_na' ? 'V10 ATMOSFERİK' : 'V12 ATMOSFERİK';
+    } else if (t.engineKind === 'v8_na' || t.engineKind === 'v10_na' || t.engineKind === 'v12_na') {
+      const lbl =
+        t.engineKind === 'v8_na'
+          ? 'V8 ATMOSFERİK'
+          : t.engineKind === 'v10_na'
+            ? 'V10 ATMOSFERİK'
+            : 'V12 ATMOSFERİK';
       this.leftModeTagEl.className = 'mode-tag classic-na';
       this.leftModeTagEl.innerHTML = `<span>${lbl}</span>`;
       this.rightModeTagEl.className = 'mode-tag';
@@ -658,6 +676,18 @@ export class DrivingHud {
       this.tireWearFillEl.style.width = `${wearPct}%`;
       this.tireWearFillEl.style.backgroundColor =
         wearPct >= 65 ? '#22c55e' : wearPct >= 38 ? '#f5b700' : '#e10600';
+
+      // Per-wheel individual thermal & wear matrix (FL, FR, RL, RR)
+      const codes = ['FL', 'FR', 'RL', 'RR'];
+      for (let i = 0; i < 4; i++) {
+        const el = this.tireCellEls[i];
+        if (!el) continue;
+        const temp = Math.round(t.tireState.tempC[i] ?? t.tireState.avgTempC);
+        const wPct = Math.round((t.tireState.wear[i] ?? t.tireState.avgWear) * 100);
+        const band = temp < 70 ? 'cold' : temp < 108 ? 'opt' : temp < 120 ? 'warm' : 'hot';
+        el.className = `tire-cell ${band}`;
+        el.innerHTML = `<span class="tc-pos">${codes[i]}</span><span class="tc-temp">${temp}°</span><span class="tc-wear">%${wPct}</span>`;
+      }
     }
 
     if (pit) {

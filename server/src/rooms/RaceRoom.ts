@@ -10,7 +10,14 @@ const MAX_CHAT_LENGTH = 240;
 const RECONNECT_WINDOW_SEC = 20;
 
 const ALLOWED_WEATHERS = new Set(['day', 'sunset', 'night', 'rain']);
-const ALLOWED_CLASSES = new Set(['af26', 'classic_v10', 'classic_v12', 'electric_fe', 'safety_gt']);
+const ALLOWED_CLASSES = new Set([
+  'af26',
+  'classic_v8',
+  'classic_v10',
+  'classic_v12',
+  'electric_fe',
+  'safety_gt',
+]);
 const ALLOWED_DIFFICULTIES = new Set(['easy', 'normal', 'hard']);
 
 const activeRoomCodes = new Set<string>();
@@ -60,6 +67,7 @@ export interface RaceRoomMetadata {
   damageEnabled: boolean;
   penaltiesEnabled: boolean;
   tireWearEnabled: boolean;
+  collisionsEnabled: boolean;
 }
 
 export interface CreateRaceRoomOptions {
@@ -74,6 +82,7 @@ export interface CreateRaceRoomOptions {
   damageEnabled?: boolean;
   penaltiesEnabled?: boolean;
   tireWearEnabled?: boolean;
+  collisionsEnabled?: boolean;
 }
 
 export interface CarStatePayload {
@@ -106,6 +115,7 @@ export interface LobbySettingsPayload {
   damageEnabled?: boolean;
   penaltiesEnabled?: boolean;
   tireWearEnabled?: boolean;
+  collisionsEnabled?: boolean;
 }
 
 export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
@@ -140,6 +150,8 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
       typeof options.penaltiesEnabled === 'boolean' ? options.penaltiesEnabled : true;
     state.tireWearEnabled =
       typeof options.tireWearEnabled === 'boolean' ? options.tireWearEnabled : true;
+    state.collisionsEnabled =
+      typeof options.collisionsEnabled === 'boolean' ? options.collisionsEnabled : true;
     this.setState(state);
 
     this.syncMetadata();
@@ -278,6 +290,9 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
       if (typeof payload.tireWearEnabled === 'boolean') {
         this.state.tireWearEnabled = payload.tireWearEnabled;
       }
+      if (typeof payload.collisionsEnabled === 'boolean') {
+        this.state.collisionsEnabled = payload.collisionsEnabled;
+      }
 
       this.syncMetadata();
     });
@@ -308,6 +323,7 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
         damageEnabled: this.state.damageEnabled,
         penaltiesEnabled: this.state.penaltiesEnabled,
         tireWearEnabled: this.state.tireWearEnabled,
+        collisionsEnabled: this.state.collisionsEnabled,
         startedAt: Date.now(),
       };
       this.broadcast('race_start', startConfig);
@@ -408,6 +424,7 @@ export class RaceRoom extends Room<RaceState, RaceRoomMetadata> {
       damageEnabled: this.state.damageEnabled,
       penaltiesEnabled: this.state.penaltiesEnabled,
       tireWearEnabled: this.state.tireWearEnabled,
+      collisionsEnabled: this.state.collisionsEnabled,
     });
   }
 }

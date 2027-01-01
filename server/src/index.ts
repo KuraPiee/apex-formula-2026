@@ -28,7 +28,7 @@ app.use(express.json());
 
 app.get('/', (_req, res) => {
   res.status(200).json({
-    name: 'Apex Formula 2026 Server',
+    name: 'Kurapie Formula 2027 Server',
     status: 'ok',
     playUrl: 'https://kurapiee.github.io/apex-formula-2026/',
   });
@@ -61,6 +61,7 @@ app.get('/api/rooms', async (_req, res) => {
           damageEnabled: meta.damageEnabled ?? true,
           penaltiesEnabled: meta.penaltiesEnabled ?? true,
           tireWearEnabled: meta.tireWearEnabled ?? true,
+          collisionsEnabled: meta.collisionsEnabled ?? true,
           players: room.clients,
           maxPlayers: room.maxClients,
         };
@@ -106,6 +107,7 @@ app.get('/api/rooms/:code', async (req, res) => {
       damageEnabled: meta.damageEnabled ?? true,
       penaltiesEnabled: meta.penaltiesEnabled ?? true,
       tireWearEnabled: meta.tireWearEnabled ?? true,
+      collisionsEnabled: meta.collisionsEnabled ?? true,
       players: match.clients,
       maxPlayers: match.maxClients,
     });
@@ -302,7 +304,7 @@ app.post('/api/feedback', async (req, res) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        username: 'Apex Formula 2026',
+        username: 'Kurapie Formula 2027',
         embeds: [
           {
             title: `${catMeta.label} — Yeni Geri Bildirim`,
@@ -313,6 +315,7 @@ app.post('/api/feedback', async (req, res) => {
               { name: 'Kategori', value: catMeta.label, inline: true },
               { name: 'Pist / Araç', value: `${circuit} / ${vehicleClass}`, inline: true },
             ],
+            footer: { text: 'Kurapie Formula 2027' },
             timestamp: new Date().toISOString(),
           },
         ],

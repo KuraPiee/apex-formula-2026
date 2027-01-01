@@ -184,7 +184,7 @@ async function bootstrap(): Promise<void> {
       hud.show();
       mainMenu.setPaused(
         true,
-        activeCircuit ? `${activeCircuit.name} • ${activeTeam.name}` : 'APEX FORMULA 26',
+        activeCircuit ? `${activeCircuit.name} • ${activeTeam.name}` : 'KURAPIE FORMULA 27',
         replayRecorder.getDuration() > 1,
       );
     } else {
@@ -336,6 +336,7 @@ async function bootstrap(): Promise<void> {
       const slot = activeCircuit.gridSlots[playerSlotIdx] ?? activeCircuit.gridSlots[0];
       playerSpawnSlot = { position: { ...slot.position }, yawRad: slot.yawRad };
       vehicle.reset(playerSpawnSlot.position, playerSpawnSlot.yawRad);
+      raceManager.setPenaltiesEnabled(activeConfig.penaltiesEnabled ?? true);
       raceManager.startSession(
         activeCircuit,
         activeConfig.sessionMode,
@@ -386,7 +387,7 @@ async function bootstrap(): Promise<void> {
     paused = !paused;
     mainMenu.setPaused(
       paused,
-      activeCircuit ? `${activeCircuit.name} • ${activeTeam.name}` : 'APEX FORMULA 2026',
+      activeCircuit ? `${activeCircuit.name} • ${activeTeam.name}` : 'KURAPIE FORMULA 2027',
       replayRecorder.getDuration() > 1,
     );
     inputManager.setInputBlocked(paused);
@@ -522,6 +523,8 @@ async function bootstrap(): Promise<void> {
     vehicle.setSetup(config.setup ?? mainMenu.getSetupForCircuit(config.circuitId));
     safetyCarManager.reset();
 
+    raceManager.setPenaltiesEnabled(config.penaltiesEnabled ?? true);
+    raceManager.setPenaltiesEnabled(config.penaltiesEnabled ?? true);
     raceManager.startSession(
       circuit,
       config.sessionMode,
@@ -811,6 +814,7 @@ async function bootstrap(): Promise<void> {
       lapCount: startCfg.totalLaps || 5,
       aiDifficulty: startCfg.aiDifficulty ?? 'normal',
       aiCount: startCfg.aiCount ?? 0,
+      collisionsEnabled: startCfg.collisionsEnabled ?? true,
       damageEnabled: startCfg.damageEnabled ?? true,
       penaltiesEnabled: startCfg.penaltiesEnabled ?? true,
       tireWearEnabled: startCfg.tireWearEnabled ?? true,
@@ -1010,7 +1014,9 @@ async function bootstrap(): Promise<void> {
     );
 
     // Real Player <-> AI physical collision knockback, damage (both cars!), sound, vignette & FIA Stewards
-    if (!paused && aiCollisionCooldown <= 0 && !pitManager.isServicing()) {
+    const collisionsActive = activeConfig?.collisionsEnabled ?? true;
+    const damageActive = activeConfig?.damageEnabled ?? true;
+    if (collisionsActive && !paused && aiCollisionCooldown <= 0 && !pitManager.isServicing()) {
       for (let i = 0; i < aiSnapshots.length; i++) {
         const ai = aiSnapshots[i];
         const dx = telemetry.position.x - ai.position.x;
@@ -1042,7 +1048,7 @@ async function bootstrap(): Promise<void> {
           }
 
           // Apply matching impact damage & debris/DNF to the AI rival too!
-          if (activeConfig?.damageEnabled ?? true) {
+          if (damageActive) {
             const aiRes = aiManager.applyCollisionToAi(ai.id, impactG, {
               x: -localHitVec.x,
               y: 0,
@@ -1075,7 +1081,7 @@ async function bootstrap(): Promise<void> {
     }
 
     // Hard AI <-> AI collision damage & DNF
-    if (!paused && (activeConfig?.damageEnabled ?? true)) {
+    if (collisionsActive && !paused && damageActive) {
       const aiList = aiManager.getCars();
       for (let i = 0; i < aiList.length; i++) {
         const a = aiList[i];
@@ -1364,7 +1370,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((err) => {
-  console.error('Apex Formula 2026 başlatılamadı:', err);
+  console.error('Kurapie Formula 2027 başlatılamadı:', err);
   const sub = document.querySelector('.loading-sub');
   if (sub) {
     sub.textContent = `Başlatma hatası: ${err instanceof Error ? err.message : String(err)}`;

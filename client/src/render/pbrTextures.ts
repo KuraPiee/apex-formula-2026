@@ -139,7 +139,7 @@ export function createPbrTextureSet(): PbrTextureSet {
   }
   const kerbMap = configureRepeat(new THREE.CanvasTexture(kc), 1, 1, true);
 
-  // 6. Trackside sponsor/safety barrier (fictional Apex branding)
+  // 6. Trackside sponsor/safety barrier (fictional Kurapie branding)
   const [bc, bctx] = makeCanvas(512, 128);
   bctx.fillStyle = '#111827';
   bctx.fillRect(0, 0, 512, 128);
@@ -147,10 +147,10 @@ export function createPbrTextureSet(): PbrTextureSet {
   bctx.fillRect(0, 0, 512, 10);
   bctx.fillRect(0, 118, 512, 10);
   bctx.fillStyle = '#e2e8f0';
-  bctx.font = 'bold 42px system-ui, sans-serif';
+  bctx.font = 'bold 31px system-ui, sans-serif';
   bctx.textAlign = 'center';
   bctx.textBaseline = 'middle';
-  bctx.fillText('APEX 2026  •  AERO GP', 256, 66);
+  bctx.fillText('KURAPIE 27 • FORMULA GP', 256, 66);
   const barrierMap = configureRepeat(new THREE.CanvasTexture(bc), 1, 1, true);
 
   return {

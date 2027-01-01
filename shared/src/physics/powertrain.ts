@@ -43,6 +43,7 @@ export function createInitialPowertrainState(spec: CarSpec2026['powertrain']): P
     overtakeEnergyUsedMj: 0,
     overtakeEnergyLimitMj: spec.overtakeExtraEnergyMj,
     limiterActive: false,
+    exhaustBackfire: 0,
   };
 }
 
@@ -107,6 +108,7 @@ export function stepPowertrain(
   let gear = clamp(prev.gear, -1, maxForwardGear);
   let shifting = prev.shifting;
   let shiftTimer = prev.shiftTimer;
+  let shiftedThisTick = false;
   let ersBatteryMj = prev.ersBatteryMj;
   let overtakeEnergyUsedMj = prev.overtakeEnergyUsedMj;
 
@@ -127,6 +129,7 @@ export function stepPowertrain(
       gear = gear === -1 ? 0 : gear + 1;
       if (gear >= 1 && spec.shiftDurationSec > 0) {
         shifting = true;
+        shiftedThisTick = true;
         shiftTimer = spec.shiftDurationSec;
       }
     } else if (input.shiftDownRequested && gear > -1) {
@@ -135,6 +138,7 @@ export function stepPowertrain(
         gear = gear - 1;
         if (gear >= 1 && spec.shiftDurationSec > 0) {
           shifting = true;
+          shiftedThisTick = true;
           shiftTimer = spec.shiftDurationSec;
         }
       }
@@ -145,12 +149,14 @@ export function stepPowertrain(
         gear += 1;
         if (spec.shiftDurationSec > 0) {
           shifting = true;
+          shiftedThisTick = true;
           shiftTimer = spec.shiftDurationSec;
         }
       } else if (gear > 1 && prev.rpm <= spec.shiftDownRpm) {
         gear -= 1;
         if (spec.shiftDurationSec > 0) {
           shifting = true;
+          shiftedThisTick = true;
           shiftTimer = spec.shiftDurationSec;
         }
       }
@@ -315,6 +321,20 @@ export function stepPowertrain(
   const totalPowerKw = icePowerKw + Math.max(0, mgukPowerKw);
   const ersBatteryPct = spec.ersCapacityMj > 0 ? clamp((ersBatteryMj / spec.ersCapacityMj) * 100, 0, 100) : 0;
 
+  // Exhaust backfire pulse (0..1) on shifts, rev-limiter, and high-RPM lift-off overrun (0 for EV)
+  let exhaustBackfire = 0;
+  if (!isPureElectric) {
+    exhaustBackfire = Math.max(0, (prev.exhaustBackfire ?? 0) - input.dt * 11);
+    const highRpmOverrun = rpm > spec.maxRpm * 0.58 && input.throttle < 0.1 && input.vehicleSpeedMs > 18;
+    if (shiftedThisTick) {
+      exhaustBackfire = 1.0;
+    } else if (limiterActive && input.throttle > 0.4) {
+      exhaustBackfire = 0.92;
+    } else if (highRpmOverrun && exhaustBackfire < 0.15) {
+      exhaustBackfire = 0.85;
+    }
+  }
+
   return {
     state: {
       gear,
@@ -333,6 +353,7 @@ export function stepPowertrain(
       overtakeEnergyUsedMj,
       overtakeEnergyLimitMj: spec.overtakeExtraEnergyMj,
       limiterActive,
+      exhaustBackfire,
     },
     wheelDriveTorqueNm,
   };

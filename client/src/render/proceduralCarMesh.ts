@@ -12,6 +12,7 @@ import {
   resolveGlbModelKey,
   type ArticulatedGlbCar,
 } from './glbCarLoader.js';
+import { loadFormulaSteeringWheel } from './steeringWheelLoader.js';
 
 export type TireCompound = 'soft' | 'medium' | 'hard' | 'inter' | 'wet';
 
@@ -1035,6 +1036,9 @@ export class ProceduralCarMesh {
   // Real Sketchfab GLB articulated rig container (swaps cleanly over proceduralGroup)
   private readonly proceduralGroup = new THREE.Group();
   private readonly glbContainerGroup = new THREE.Group();
+  private readonly fbxWheelGroup = new THREE.Group();
+  private readonly slsGlbLightbarGroup = new THREE.Group();
+  private fbxWheelLoaded = false;
   private activeGlbRig: ArticulatedGlbCar | null = null;
   private activeGlbKey: string | null = null;
   private glbRequestToken = 0;
@@ -2661,7 +2665,54 @@ export class ProceduralCarMesh {
     }
     this.root.add(this.proceduralGroup);
     this.root.add(this.glbContainerGroup);
+
+    // Mount flashing amber/green roof LED lightbar flush on top of real SLS roof lightbar pod
+    const slsHousing = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.062, 0.18), this.sharedCarbonMat);
+    slsHousing.position.set(0, 1.105, 0.52);
+    this.slsGlbLightbarGroup.add(slsHousing);
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.14), this.sharedTitaniumMat);
+      foot.position.set(side * 0.34, 1.07, 0.52);
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.052, 0.20), this.gtAmberLedMats[i]);
+      pod.position.set(side * 0.30, 1.105, 0.52);
+      this.slsGlbLightbarGroup.add(foot, pod);
+    }
+    const slsGreenPod = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.052, 0.20), this.gtGreenLedMat);
+    slsGreenPod.position.set(0, 1.105, 0.52);
+    this.slsGlbLightbarGroup.add(slsGreenPod);
+    this.slsGlbLightbarGroup.visible = false;
+    this.glbContainerGroup.add(this.slsGlbLightbarGroup);
+
+    // Load real 3D Formula Steering Wheel (VolanteF1.fbx) asynchronously once & mount behind OLED bezel
+    this.fbxWheelGroup.position.set(0, 0.0, -0.018);
+    this.fbxWheelGroup.visible = false;
+    this.steeringWheelGroup.add(this.fbxWheelGroup);
+    void loadFormulaSteeringWheel().then((wheel) => {
+      if (this.disposed || !wheel) return;
+      this.fbxWheelGroup.add(wheel);
+      this.fbxWheelLoaded = true;
+      this.syncWheelVisuals();
+    });
+
     this.refreshGlbModel();
+  }
+
+  private syncWheelVisuals(): void {
+    const useFbx =
+      this.fbxWheelLoaded &&
+      this.vehicleClass !== 'safety_gt' &&
+      this.vehicleClass !== 'classic_v12';
+    this.fbxWheelGroup.visible = useFbx;
+    if (useFbx) {
+      this.wheelAf26Group.visible = false;
+      this.wheelV10Group.visible = false;
+      this.wheelFeGroup.visible = false;
+      this.shiftLedBezelGroup.visible = false;
+      // Place live 512x256 OLED clearly in front of the recessed FBX wheel screen face
+      this.oledMesh.position.set(0, 0.020, 0.044);
+      this.oledMesh.scale.set(0.74, 0.74, 1);
+    }
   }
 
   public hasActiveGlb(): boolean {
@@ -2672,6 +2723,7 @@ export class ProceduralCarMesh {
     const showGlb = this.activeGlbRig !== null;
     this.proceduralGroup.visible = !showGlb;
     this.glbContainerGroup.visible = showGlb;
+    this.slsGlbLightbarGroup.visible = showGlb && this.activeGlbKey === 'car_sls_safety.glb';
     // Keep our live 512x256 OLED steering wheel + gloved hands visible in Cockpit view even on GLB cars
     const showWheel = !showGlb || this.isCockpitView;
     this.steeringWheelGroup.visible = showWheel;
@@ -3177,6 +3229,7 @@ export class ProceduralCarMesh {
     this.vehicleClass = classId;
 
     const isAf26 = classId === 'af26';
+    const isV8 = classId === 'classic_v8';
     const isV10 = classId === 'classic_v10';
     const isV12 = classId === 'classic_v12';
     const isFe = classId === 'electric_fe';
@@ -3192,36 +3245,35 @@ export class ProceduralCarMesh {
     this.haloFeGlowGroup.visible = isFe;
 
     this.af26BodyGroup.visible = isAf26;
-    this.v10BodyGroup.visible = isV10;
+    this.v10BodyGroup.visible = isV10 || isV8;
     this.v12BodyGroup.visible = isV12;
     this.feBodyGroup.visible = isFe;
     this.engineCoverSpineGroup.visible = !isV12 && !isGt;
-    this.tCamGroup.visible = isAf26 || isV10;
-    this.exhaustModernGroup.visible = isAf26 || isV10;
+    this.tCamGroup.visible = isAf26 || isV10 || isV8;
+    this.exhaustModernGroup.visible = isAf26 || isV10 || isV8;
     this.exhaustV12Group.visible = isV12;
     this.airboxGroup.visible = !isFe && !isGt;
 
     this.fwAf26Group.visible = isAf26;
-    this.fwV10Group.visible = isV10;
+    this.fwV10Group.visible = isV10 || isV8;
     this.fwV12Group.visible = isV12;
     this.fwFeGroup.visible = isFe;
     this.fwGtGroup.visible = isGt;
 
     this.rwAf26Group.visible = isAf26;
-    this.rwV10Group.visible = isV10;
+    this.rwV10Group.visible = isV10 || isV8;
     this.rwV12Group.visible = isV12;
     this.rwFeGroup.visible = isFe;
     this.rwGtGroup.visible = isGt;
 
     this.wheelAf26Group.visible = isAf26;
-    this.wheelV10Group.visible = isV10;
+    this.wheelV10Group.visible = isV10 || isV8;
     this.wheelV12Group.visible = isV12;
     this.wheelFeGroup.visible = isFe;
     this.wheelGtGroup.visible = isGt;
-    this.shiftLedBezelGroup.visible = isAf26 || isV10 || isGt;
+    this.shiftLedBezelGroup.visible = isAf26 || isV10 || isV8 || isGt;
 
     if (isGt) {
-      // Elevate steering wheel inside GT coupe glasshouse, clear above y=0.50 beltline
       this.steeringWheelGroup.position.set(0, 0.65, -0.42);
       this.leftShoulderLocal.set(-0.20, 0.54, -0.08);
       this.rightShoulderLocal.set(0.20, 0.54, -0.08);
@@ -3234,7 +3286,7 @@ export class ProceduralCarMesh {
     if (isV12) {
       this.oledMesh.position.set(0, 0.032, 0.012);
       this.oledMesh.scale.set(0.84, 0.84, 1);
-    } else if (isV10) {
+    } else if (isV10 || isV8) {
       this.oledMesh.position.set(0, 0.012, 0.0135);
       this.oledMesh.scale.set(0.86, 0.86, 1);
     } else if (isGt) {
@@ -3244,6 +3296,8 @@ export class ProceduralCarMesh {
       this.oledMesh.position.set(0, 0.016, 0.0135);
       this.oledMesh.scale.set(1, 1, 1);
     }
+
+    this.syncWheelVisuals();
 
     for (const s of this.feWheelShrouds) s.visible = isFe;
     for (const b of this.af26WheelBrows) b.visible = isAf26;
@@ -3368,7 +3422,7 @@ export class ProceduralCarMesh {
     ctx.fillText('1', 256, 128);
     ctx.font = 'bold 28px system-ui, sans-serif';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText('APEX FORMULA 2026', 256, 214);
+    ctx.fillText('KURAPIE FORMULA 27', 256, 214);
     this.oledTex.needsUpdate = true;
   }
 
@@ -3542,7 +3596,7 @@ export class ProceduralCarMesh {
         ctx.fillStyle = '#e2e8f0';
         ctx.font = 'bold 20px system-ui, sans-serif';
         ctx.textAlign = 'left';
-        ctx.fillText('APEX GT GÜVENLİK ARACI', 18, 232);
+        ctx.fillText('SLS GT GÜVENLİK ARACI', 18, 232);
       }
       ctx.fillStyle = '#f8fafc';
       ctx.font = '900 28px monospace';
@@ -3553,10 +3607,11 @@ export class ProceduralCarMesh {
       return;
     }
 
-    if (this.vehicleClass === 'classic_v10') {
-      ctx.fillStyle = '#08120c';
+    if (this.vehicleClass === 'classic_v10' || this.vehicleClass === 'classic_v8') {
+      const isV8 = this.vehicleClass === 'classic_v8';
+      ctx.fillStyle = isV8 ? '#07111c' : '#08120c';
       ctx.fillRect(0, 0, 512, 256);
-      ctx.strokeStyle = '#1d4029';
+      ctx.strokeStyle = isV8 ? '#1d4ed8' : '#1d4029';
       ctx.lineWidth = 6;
       ctx.strokeRect(4, 4, 504, 248);
 
@@ -3585,7 +3640,7 @@ export class ProceduralCarMesh {
       ctx.font = 'bold 20px monospace';
       ctx.fillStyle = '#86efac';
       ctx.fillText('KM/S', 22, 140);
-      ctx.fillText('V10 NA', 22, 178);
+      ctx.fillText(this.vehicleClass === 'classic_v8' ? 'V8 NA' : 'V10 NA', 22, 178);
 
       ctx.textAlign = 'right';
       ctx.fillStyle = '#fde047';
@@ -3594,7 +3649,7 @@ export class ProceduralCarMesh {
       ctx.font = 'bold 18px monospace';
       ctx.fillStyle = '#bef264';
       ctx.fillText('RPM', 490, 138);
-      ctx.fillText('19K MAX', 490, 178);
+      ctx.fillText(this.vehicleClass === 'classic_v8' ? '18K MAX' : '19K MAX', 490, 178);
 
       ctx.fillStyle = '#0d1f14';
       ctx.fillRect(8, 200, 496, 48);

@@ -1184,8 +1184,59 @@
 
 .garage-row-top {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+
+.setup-preview-bars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.setup-perf-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: #cbd5e1;
+}
+
+.setup-perf-track {
+  height: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.setup-perf-fill {
+  height: 100%;
+  transition: width 0.12s ease;
+}
+
+.track-star-gold {
+  color: #f5b700;
+  font-size: 12px;
+  margin-right: 4px;
+}
+
+.track-special-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  background: rgba(245, 183, 0, 0.22);
+  border: 1px solid rgba(245, 183, 0, 0.55);
+  color: #fde68a;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  border-radius: 2px;
+  vertical-align: middle;
 }
 
 .garage-class-card {

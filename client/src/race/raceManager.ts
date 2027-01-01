@@ -156,6 +156,7 @@ export class RaceManager {
   private playerDnf = false;
   private playerDnfReason = '';
   private dnfFinishTimer = 0;
+  private penaltiesEnabled = true;
 
   private lastSnapshot: RaceSnapshot | null = null;
 
@@ -283,7 +284,12 @@ export class RaceManager {
     return this.penaltyLog;
   }
 
+  public setPenaltiesEnabled(enabled: boolean): void {
+    this.penaltiesEnabled = enabled;
+  }
+
   public notifyCollision(impactG: number): void {
+    if (!this.penaltiesEnabled) return;
     if (this.collisionCooldown > 0) return;
     if (impactG < 3) return;
     this.collisionCooldown = 4.0;
@@ -366,7 +372,8 @@ export class RaceManager {
 
     const halfRoad = proj.sample.roadWidth * 0.5;
     const absLat = Math.abs(proj.lateralOffset);
-    this.offTrack = absLat > halfRoad + 1.1;
+    // True F1 4-wheels-beyond-white-line rule: riding kerbs legally never triggers off-track
+    this.offTrack = absLat > halfRoad + 1.15;
 
     // Check wrong-way driving
     const q = telemetry.rotation;
@@ -376,7 +383,7 @@ export class RaceManager {
     this.wrongWay = telemetry.speedMs > 4.5 && dotFwd < -0.35;
 
     // 3. FIA Stewards & Escalating Penalty Checks while racing
-    if ((this.phase === 'lights_out' || this.phase === 'racing') && dt > 0) {
+    if ((this.phase === 'lights_out' || this.phase === 'racing') && dt > 0 && this.penaltiesEnabled) {
       // Pit Lane Speeding (> 84 km/h in pit lane)
       if (inPitLane && telemetry.speedKmh > 84 && this.pitSpeedCooldown <= 0) {
         this.pitSpeedCooldown = 6.0;

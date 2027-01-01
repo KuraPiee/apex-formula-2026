@@ -1,4 +1,74 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+
+let slsLoader: GLTFLoader | null = null;
+let slsDraco: DRACOLoader | null = null;
+let slsTemplatePromise: Promise<THREE.Group | null> | null = null;
+
+function loadSlsSafetyCarTemplate(): Promise<THREE.Group | null> {
+  if (slsTemplatePromise) return slsTemplatePromise;
+  slsTemplatePromise = new Promise((resolve) => {
+    try {
+      if (!slsLoader) {
+        slsDraco = new DRACOLoader();
+        slsDraco.setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
+        slsLoader = new GLTFLoader();
+        slsLoader.setDRACOLoader(slsDraco);
+      }
+      const url = `${import.meta.env.BASE_URL}assets/models/car_sls_safety.glb`;
+      slsLoader.load(
+        url,
+        (gltf) => {
+          const holder = new THREE.Group();
+          const model = gltf.scene;
+          // Nose faces +Z in raw Sketchfab export -> rotate Math.PI to face -Z forward
+          model.rotation.y = Math.PI;
+          model.updateMatrixWorld(true);
+
+          const rawBox = new THREE.Box3().setFromObject(model);
+          const size = new THREE.Vector3();
+          const center = new THREE.Vector3();
+          rawBox.getSize(size);
+          rawBox.getCenter(center);
+
+          const maxLen = Math.max(size.z, 0.01);
+          const scale = 4.65 / maxLen;
+          model.scale.setScalar(scale);
+          model.updateMatrixWorld(true);
+
+          const scaledBox = new THREE.Box3().setFromObject(model);
+          scaledBox.getCenter(center);
+          model.position.x -= center.x;
+          model.position.z -= center.z;
+          model.position.y -= scaledBox.min.y;
+
+          model.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) {
+              const mesh = obj as THREE.Mesh;
+              mesh.castShadow = true;
+              mesh.receiveShadow = true;
+              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              for (const mat of mats) {
+                const sm = mat as THREE.MeshStandardMaterial;
+                if (typeof sm.envMapIntensity === 'number') sm.envMapIntensity = 1.45;
+                if (sm.map) sm.map.anisotropy = 8;
+              }
+            }
+          });
+
+          holder.add(model);
+          resolve(holder);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    } catch {
+      resolve(null);
+    }
+  });
+  return slsTemplatePromise;
+}
 
 function createContactShadowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -29,6 +99,9 @@ function createContactShadowTexture(): THREE.CanvasTexture {
 export class SafetyCarMesh {
   public readonly root: THREE.Group;
 
+  private readonly proceduralGroup: THREE.Group;
+  private readonly glbGroup: THREE.Group;
+  private readonly lightbarGroup: THREE.Group;
   private readonly wheelPivots: THREE.Group[] = [];
   private readonly wheelMeshes: THREE.Object3D[] = [];
   private readonly strobeLeftMat: THREE.MeshStandardMaterial;
@@ -41,10 +114,15 @@ export class SafetyCarMesh {
 
   private flashTime = 0;
   private greenMode = false;
+  private disposed = false;
 
   constructor() {
     this.root = new THREE.Group();
-    this.root.name = 'SafetyCar_APEX_GT';
+    this.root.name = 'SafetyCar_SLS_GT';
+    this.proceduralGroup = new THREE.Group();
+    this.glbGroup = new THREE.Group();
+    this.lightbarGroup = new THREE.Group();
+    this.root.add(this.proceduralGroup, this.glbGroup, this.lightbarGroup);
 
     // Materials — AMG-GT-inspired metallic silver & racing-red coupe
     const bodyMat = this.trackMat(
@@ -133,7 +211,7 @@ export class SafetyCarMesh {
     shadowMesh.position.set(0, 0.025, 0);
     this.root.add(shadowMesh);
 
-    // 1. Sculpted long-hood GT coupe chassis (faces -Z forward)
+    // 1. Sculpted long-hood GT coupe chassis (faces -Z forward) — instant fallback while GLB loads
     const chassis = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(1.98, 0.52, 4.62)),
       bodyMat,
@@ -141,7 +219,7 @@ export class SafetyCarMesh {
     chassis.position.set(0, 0.55, 0);
     chassis.castShadow = true;
     chassis.receiveShadow = true;
-    this.root.add(chassis);
+    this.proceduralGroup.add(chassis);
 
     // Muscular widened front & rear haunches / fender flares
     const flareGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.34, 1.05));
@@ -333,22 +411,28 @@ export class SafetyCarMesh {
     tlBar.position.set(0, 0.68, 2.31);
     this.root.add(tlBar);
 
-    // 7. Vivid Roof Safety LED Lightbar (double-pulse amber / optional green release mode)
+    // 7. Vivid Roof Safety LED Lightbar (always mounted cleanly atop roof for BOTH procedural & SLS GLB)
     const barHousing = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(1.22, 0.11, 0.24)),
+      this.trackGeo(new THREE.BoxGeometry(1.16, 0.1, 0.24)),
       carbonMat,
     );
-    barHousing.position.set(0, 1.37, 0.1);
-    this.root.add(barHousing);
-
-    const lampGeo = this.trackGeo(new THREE.BoxGeometry(0.5, 0.095, 0.26));
+    const lampGeo = this.trackGeo(new THREE.BoxGeometry(0.48, 0.09, 0.26));
     const leftLamp = new THREE.Mesh(lampGeo, this.strobeLeftMat);
-    leftLamp.position.set(-0.35, 1.38, 0.1);
+    leftLamp.position.set(-0.33, 0.01, 0);
     const rightLamp = new THREE.Mesh(lampGeo, this.strobeRightMat);
-    rightLamp.position.set(0.35, 1.38, 0.1);
-    this.root.add(leftLamp, rightLamp);
+    rightLamp.position.set(0.33, 0.01, 0);
+    this.lightbarGroup.add(barHousing, leftLamp, rightLamp);
+    this.lightbarGroup.position.set(0, 1.37, 0.1);
 
-    // 8. Four GT Wheels with multi-spoke machined alloy rims & crimson calipers
+    // Move procedural exterior meshes into proceduralGroup so GLB swaps cleanly while preserving shadow + lightbar
+    const toMove = this.root.children.filter(
+      (c) => c !== this.proceduralGroup && c !== this.glbGroup && c !== this.lightbarGroup && c !== shadowMesh,
+    );
+    for (const c of toMove) {
+      this.proceduralGroup.add(c);
+    }
+
+    // 8. Four GT Wheels with multi-spoke machined alloy rims & crimson calipers (procedural fallback)
     const tireGeo = this.trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.29, 20));
     tireGeo.rotateZ(Math.PI * 0.5);
     const rimGeo = this.trackGeo(new THREE.CylinderGeometry(0.23, 0.23, 0.305, 14));
@@ -366,7 +450,7 @@ export class SafetyCarMesh {
     for (const [wx, wy, wz, isFront] of wheelCoords) {
       const pivot = new THREE.Group();
       pivot.position.set(wx, wy, wz);
-      this.root.add(pivot);
+      this.proceduralGroup.add(pivot);
 
       const spin = new THREE.Group();
       pivot.add(spin);
@@ -389,6 +473,18 @@ export class SafetyCarMesh {
       this.wheelPivots.push(pivot);
       this.wheelMeshes.push(spin);
     }
+
+    // Async load real 3D SLS Safety Car GLB & swap in cleanly while preserving contact shadow + roof lightbar
+    void loadSlsSafetyCarTemplate().then((template) => {
+      if (this.disposed || !template) return;
+      const clone = template.clone(true);
+      this.glbGroup.add(clone);
+      this.glbGroup.updateMatrixWorld(true);
+      const glbBox = new THREE.Box3().setFromObject(clone);
+      // Place flashing roof LED lightbar flush atop the SLS roof lightbar pod
+      this.lightbarGroup.position.set(0, Math.max(1.09, glbBox.max.y - 0.14), 0.5);
+      this.proceduralGroup.visible = false;
+    });
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -450,6 +546,7 @@ export class SafetyCarMesh {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.root.parent?.remove(this.root);
     for (const g of this.ownedGeos) g.dispose();
     for (const m of this.ownedMats) m.dispose();

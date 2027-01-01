@@ -7,7 +7,14 @@ const __dirname = path.dirname(__filename);
 const DATA_DIR = path.resolve(__dirname, '../data');
 const DATA_FILE = path.join(DATA_DIR, 'leaderboard.json');
 
-const ALLOWED_CLASSES = new Set(['af26', 'classic_v10', 'classic_v12', 'electric_fe', 'safety_gt']);
+const ALLOWED_CLASSES = new Set([
+  'af26',
+  'classic_v8',
+  'classic_v10',
+  'classic_v12',
+  'electric_fe',
+  'safety_gt',
+]);
 const NICKNAME_REGEX = /^[\p{L}\p{N} _-]+$/u;
 
 export interface RegisteredPlayer {

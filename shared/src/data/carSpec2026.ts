@@ -3,11 +3,18 @@ import type { WheelId } from '../physics/types.js';
 
 export type VehicleClassId =
   | 'af26'
+  | 'classic_v8'
   | 'classic_v10'
   | 'classic_v12'
   | 'electric_fe'
   | 'safety_gt';
-export type EngineKind = 'v6_hybrid' | 'v10_na' | 'v12_na' | 'electric' | 'v8_biturbo';
+export type EngineKind =
+  | 'v6_hybrid'
+  | 'v8_na'
+  | 'v10_na'
+  | 'v12_na'
+  | 'electric'
+  | 'v8_biturbo';
 
 export interface VehicleClassMeta {
   id: VehicleClassId;
@@ -645,8 +652,102 @@ export const CAR_SPEC_SAFETY_GT: CarSpec2026 = {
   },
 };
 
+/** 2006–2013 Classic V8 — 640 kg, 18,000 RPM NA V8 (565 kW), 7-speed, blown-diffuser grip, no ERS/ActiveAero/Halo */
+export const CAR_SPEC_CLASSIC_V8: CarSpec2026 = {
+  id: 'classic_v8',
+  engineKind: 'v8_na',
+  hasActiveAero: false,
+  hasErs: false,
+  hasHalo: false,
+  forwardGearCount: 7,
+  awdFrontTorqueRatio: 0,
+  massKg: 640,
+  gravity: 9.81,
+  airDensity: 1.225,
+  chassisHalfExtents: { x: 0.71, y: 0.22, z: 2.04 },
+  wheelRadius: 0.34,
+  wheelWidth: 0.35,
+  wheelInertia: 1.08,
+  maxSteerAngleRad: 0.44,
+  suspension: {
+    restLength: 0.44,
+    maxTravel: 0.15,
+    frontSpringStiffness: 115000,
+    rearSpringStiffness: 106000,
+    frontBumpDamping: 8100,
+    frontReboundDamping: 10800,
+    rearBumpDamping: 7700,
+    rearReboundDamping: 10200,
+    frontAntiRollStiffness: 40000,
+    rearAntiRollStiffness: 32000,
+    maxNormalLoadN: 24000,
+  },
+  wheels: [
+    { id: 'FL', mount: { x: -0.9, y: 0.03, z: -1.65 }, isFront: true, isLeft: true, isDriven: false },
+    { id: 'FR', mount: { x: 0.9, y: 0.03, z: -1.65 }, isFront: true, isLeft: false, isDriven: false },
+    { id: 'RL', mount: { x: -0.9, y: 0.03, z: 1.55 }, isFront: false, isLeft: true, isDriven: true },
+    { id: 'RR', mount: { x: 0.9, y: 0.03, z: 1.55 }, isFront: false, isLeft: false, isDriven: true },
+  ],
+  tire: {
+    nominalLoadN: 4200,
+    loadSensitivity: 0.06,
+    minFrictionScale: 0.9,
+    maxFrictionScale: 1.28,
+    longitudinal: { B: 10.4, C: 1.3, D: 2.38, E: -0.35 },
+    lateral: { B: 9.0, C: 1.3, D: 2.68, E: -0.35 },
+    lowSpeedDampingMs: 2.0,
+  },
+  aero: {
+    cornerCdA: 0.89,
+    straightCdA: 0.89,
+    cornerClA: 3.45,
+    straightClA: 3.45,
+    cornerFrontBalance: 0.43,
+    straightFrontBalance: 0.43,
+    autoCloseBrakeThreshold: 0.15,
+    autoCloseSteerThreshold: 0.35,
+    minSpeedForStraightMs: 999,
+    flapTransitionRate: 0,
+    centerOfPressureY: 0.13,
+  },
+  powertrain: {
+    idleRpm: 4600,
+    maxRpm: 18000,
+    shiftUpRpm: 17450,
+    shiftDownRpm: 11200,
+    shiftDurationSec: 0.04,
+    // index 0 = Reverse, 1..7 = Forward (~347 km/h @ 17,800 RPM)
+    gearRatios: [-2.85, 3.12, 2.46, 2.0, 1.67, 1.41, 1.21, 1.05],
+    finalDriveRatio: 6.25,
+    drivetrainEfficiency: 0.94,
+    icePeakPowerKw: 565,
+    mgukMaxPowerKw: 0,
+    mgukMaxRegenKw: 0,
+    ersCapacityMj: 0,
+    overtakeExtraEnergyMj: 0,
+    standardTaperStartKmh: 0,
+    standardTaperEndKmh: 0,
+    overtakeTaperStartKmh: 0,
+    overtakeTaperEndKmh: 0,
+    engineBrakingNm: 155,
+  },
+  brakes: {
+    maxTotalTorqueNm: 13200,
+    minBias: 0.5,
+    maxBias: 0.65,
+    defaultBias: 0.58,
+  },
+  assists: {
+    absTargetSlip: 0.14,
+    absReleaseFactor: 0.32,
+    tcTargetSlip: 0.13,
+    tcCutStrength: 0.92,
+  },
+};
+
 export const VEHICLE_SPECS: Record<VehicleClassId, CarSpec2026> = {
   af26: CAR_SPEC_2026,
+  classic_v8: CAR_SPEC_CLASSIC_V8,
   classic_v10: CAR_SPEC_CLASSIC_V10,
   classic_v12: CAR_SPEC_CLASSIC_V12,
   electric_fe: CAR_SPEC_ELECTRIC_FE,
@@ -656,8 +757,8 @@ export const VEHICLE_SPECS: Record<VehicleClassId, CarSpec2026> = {
 export const VEHICLE_CLASSES: readonly VehicleClassMeta[] = [
   {
     id: 'af26',
-    nameTr: '2026 Hibrit V6',
-    eraTr: '2026',
+    nameTr: '2027 Hibrit V6',
+    eraTr: '2027',
     engineKind: 'v6_hybrid',
     powerLabelTr: '750 kW (ICE+ERS)',
     maxRpmLabel: '12.500 RPM',
@@ -666,6 +767,19 @@ export const VEHICLE_CLASSES: readonly VehicleClassMeta[] = [
     badgeTr: 'AKTİF AERO • ERS',
     descriptionTr: 'Yeni nesil turbo hibrit, aktif kanat ve 350 kW MGU-K.',
     accentHex: '#00d1ff',
+  },
+  {
+    id: 'classic_v8',
+    nameTr: '2006–13 Klasik V8',
+    eraTr: '2010',
+    engineKind: 'v8_na',
+    powerLabelTr: '565 kW Atmosferik',
+    maxRpmLabel: '18.000 RPM',
+    weightLabel: '640 kg',
+    gearsLabel: '7 İleri',
+    badgeTr: 'V8 • 18K RPM',
+    descriptionTr: 'Blown-diffuser yüksek viraj tutuşu, Halo yok, 18.000 RPM.',
+    accentHex: '#3b82f6',
   },
   {
     id: 'classic_v10',
@@ -708,7 +822,7 @@ export const VEHICLE_CLASSES: readonly VehicleClassMeta[] = [
   },
   {
     id: 'safety_gt',
-    nameTr: 'APEX GT Güvenlik Aracı',
+    nameTr: 'SLS GT Güvenlik Aracı',
     eraTr: 'GT',
     engineKind: 'v8_biturbo',
     powerLabelTr: '545 kW (730 bg)',

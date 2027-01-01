@@ -106,6 +106,19 @@ export class EffectsManager {
   private readonly nutMat: THREE.MeshStandardMaterial;
   private lastKnownGroundY = 0;
 
+  // 3D exhaust backfire flames (blue-hot inner core + orange outer jet + flicker light)
+  private readonly flameGroup: THREE.Group;
+  private readonly flameOuterMat: THREE.MeshBasicMaterial;
+  private readonly flameInnerMat: THREE.MeshBasicMaterial;
+  private readonly flameLight: THREE.PointLight;
+  private readonly flameOuterL: THREE.Mesh;
+  private readonly flameInnerL: THREE.Mesh;
+  private readonly flameOuterR: THREE.Mesh;
+  private readonly flameInnerR: THREE.Mesh;
+  private readonly flameGeoOuter: THREE.ConeGeometry;
+  private readonly flameGeoInner: THREE.ConeGeometry;
+  private flamePulse = 0;
+
   constructor(scene: THREE.Scene) {
     this.scene = scene;
 
@@ -195,6 +208,47 @@ export class EffectsManager {
     for (let i = 0; i < this.maxSparks; i++) {
       this.sparkParticles.push({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, scale: 1 });
     }
+
+    // 5. 3D Exhaust Backfire Flames (blue-hot core + orange-gold outer cone + flicker light)
+    this.flameGroup = new THREE.Group();
+    this.flameGroup.name = 'ExhaustBackfireFlames';
+    this.flameGroup.visible = false;
+    scene.add(this.flameGroup);
+
+    this.flameGeoOuter = new THREE.ConeGeometry(0.16, 0.95, 10, 1, true);
+    this.flameGeoOuter.rotateX(Math.PI * 0.5); // Tip points backward (+Z)
+    this.flameGeoOuter.translate(0, 0, 0.48);
+
+    this.flameGeoInner = new THREE.ConeGeometry(0.085, 0.52, 8, 1, true);
+    this.flameGeoInner.rotateX(Math.PI * 0.5);
+    this.flameGeoInner.translate(0, 0, 0.26);
+
+    this.flameOuterMat = new THREE.MeshBasicMaterial({
+      color: '#ff6a00',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.flameInnerMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    this.flameOuterL = new THREE.Mesh(this.flameGeoOuter, this.flameOuterMat);
+    this.flameInnerL = new THREE.Mesh(this.flameGeoInner, this.flameInnerMat);
+    this.flameOuterR = new THREE.Mesh(this.flameGeoOuter, this.flameOuterMat);
+    this.flameInnerR = new THREE.Mesh(this.flameGeoInner, this.flameInnerMat);
+    this.flameGroup.add(this.flameOuterL, this.flameInnerL, this.flameOuterR, this.flameInnerR);
+
+    this.flameLight = new THREE.PointLight('#ff8822', 0, 9.5, 1.8);
+    this.flameLight.position.set(0, 0.1, 0.35);
+    this.flameGroup.add(this.flameLight);
   }
 
   public setWeather(weather: WeatherPreset): void {
@@ -213,6 +267,9 @@ export class EffectsManager {
       this.debrisGroup.remove(d.mesh);
     }
     this.debrisPieces.length = 0;
+    this.flameGroup.visible = false;
+    this.flameLight.intensity = 0;
+    this.flamePulse = 0;
   }
 
   private pushDebrisPiece(piece: DebrisPiece): void {
@@ -580,11 +637,69 @@ export class EffectsManager {
       }
       this.rainPoints.geometry.attributes.position.needsUpdate = true;
     }
+
+    // 7. 3D Exhaust Backfire Flames (blue-core + orange outer jet + flickering PointLight)
+    const backfire = telemetry.powertrain.exhaustBackfire ?? 0;
+    const isElectric = telemetry.engineKind === 'electric';
+    if (!isElectric && backfire > 0.1) {
+      this.flamePulse += dt * 48;
+      this.tmpQuat.set(
+        telemetry.rotation.x,
+        telemetry.rotation.y,
+        telemetry.rotation.z,
+        telemetry.rotation.w,
+      );
+      const isGt = telemetry.vehicleClass === 'safety_gt';
+      this.tmpVec.set(0, isGt ? -0.14 : 0.12, isGt ? 2.38 : 2.36).applyQuaternion(this.tmpQuat);
+      this.flameGroup.position.set(
+        telemetry.position.x + this.tmpVec.x,
+        telemetry.position.y + this.tmpVec.y,
+        telemetry.position.z + this.tmpVec.z,
+      );
+      this.flameGroup.quaternion.copy(this.tmpQuat);
+
+      const flicker = 0.78 + 0.35 * Math.sin(this.flamePulse) + Math.random() * 0.22;
+      const lenScale = Math.max(0.35, backfire * flicker * (isGt ? 0.92 : 1.15));
+      const widScale = 0.75 + backfire * 0.48;
+
+      if (isGt) {
+        // Dual GT quad-exhaust jets
+        this.flameOuterL.position.set(-0.54, 0, 0);
+        this.flameInnerL.position.set(-0.54, 0, 0);
+        this.flameOuterR.visible = true;
+        this.flameInnerR.visible = true;
+        this.flameOuterR.position.set(0.54, 0, 0);
+        this.flameInnerR.position.set(0.54, 0, 0);
+      } else {
+        // Centered Formula tailpipe jet
+        this.flameOuterL.position.set(0, 0, 0);
+        this.flameInnerL.position.set(0, 0, 0);
+        this.flameOuterR.visible = false;
+        this.flameInnerR.visible = false;
+      }
+
+      this.flameOuterL.scale.set(widScale, widScale, lenScale);
+      this.flameInnerL.scale.set(widScale * 0.95, widScale * 0.95, lenScale * 0.85);
+      this.flameOuterR.scale.set(widScale, widScale, lenScale);
+      this.flameInnerR.scale.set(widScale * 0.95, widScale * 0.95, lenScale * 0.85);
+
+      this.flameOuterMat.opacity = Math.min(1, backfire * 0.95);
+      this.flameInnerMat.opacity = Math.min(1, backfire * 1.0);
+      this.flameLight.intensity = backfire * flicker * 14;
+      this.flameGroup.visible = true;
+    } else {
+      this.flameGroup.visible = false;
+      this.flameLight.intensity = 0;
+    }
   }
 
   public dispose(): void {
     this.reset();
-    this.scene.remove(this.smokeGroup, this.sparkMesh, this.rainPoints, this.debrisGroup);
+    this.scene.remove(this.smokeGroup, this.sparkMesh, this.rainPoints, this.debrisGroup, this.flameGroup);
+    this.flameGeoOuter.dispose();
+    this.flameGeoInner.dispose();
+    this.flameOuterMat.dispose();
+    this.flameInnerMat.dispose();
     for (const s of this.smokeSprites) {
       s.material.dispose();
     }

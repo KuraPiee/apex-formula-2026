@@ -12,7 +12,7 @@ export interface CarSetupConfig {
   suspensionStiffness: number;
   /** Suspension ride height (1 = lowest, 10 = highest) */
   rideHeight: number;
-  /** Brake pressure scale (0.75 .. 1.0) */
+  /** Brake pressure scale (0.70 .. 1.05) */
   brakePressure: number;
 }
 
@@ -74,23 +74,26 @@ export function clampCarSetup(setup: Partial<CarSetupConfig>): CarSetupConfig {
       10,
     ),
     rideHeight: clamp(setup.rideHeight ?? DEFAULT_CAR_SETUP.rideHeight, 1, 10),
-    brakePressure: clamp(setup.brakePressure ?? DEFAULT_CAR_SETUP.brakePressure, 0.75, 1.0),
+    brakePressure: clamp(setup.brakePressure ?? DEFAULT_CAR_SETUP.brakePressure, 0.7, 1.05),
   };
 }
 
 /**
- * Returns a new derived CarSpec2026 with setup multipliers applied
- * (never mutates the caller's base spec).
+ * Returns a new derived CarSpec2026 with strong, genuinely felt setup multipliers
+ * applied (never mutates the caller's base spec).
  */
 export function applySetupToSpec(baseSpec: CarSpec2026, rawSetup: CarSetupConfig): CarSpec2026 {
   const s = clampCarSetup(rawSetup);
   const avgWing = (s.frontWing + s.rearWing) * 0.5;
 
-  const clScale = map1to10(avgWing, 0.78, 1.22);
-  const cdScale = map1to10(avgWing, 0.84, 1.18);
-  const balanceDelta = clamp(((s.frontWing - s.rearWing) / 9) * 0.1, -0.05, 0.05);
-  const stiffScale = map1to10(s.suspensionStiffness, 0.75, 1.25);
-  const rideOffsetM = map1to10(s.rideHeight, -0.03, 0.03);
+  const wingClScale = map1to10(avgWing, 0.62, 1.38);
+  // Lower ride height generates up to +8% extra ground-effect downforce
+  const groundEffectBonus = 1.0 + clamp((5 - s.rideHeight) / 4, 0, 1) * 0.08;
+  const clScale = wingClScale * groundEffectBonus;
+  const cdScale = map1to10(avgWing, 0.74, 1.28);
+  const balanceDelta = clamp(((s.frontWing - s.rearWing) / 9) * 0.16, -0.08, 0.08);
+  const stiffScale = map1to10(s.suspensionStiffness, 0.65, 1.45);
+  const rideOffsetM = map1to10(s.rideHeight, -0.04, 0.045);
 
   return {
     ...baseSpec,
@@ -100,8 +103,8 @@ export function applySetupToSpec(baseSpec: CarSpec2026, rawSetup: CarSetupConfig
       straightClA: baseSpec.aero.straightClA * clScale,
       cornerCdA: baseSpec.aero.cornerCdA * cdScale,
       straightCdA: baseSpec.aero.straightCdA * cdScale,
-      cornerFrontBalance: clamp(baseSpec.aero.cornerFrontBalance + balanceDelta, 0.3, 0.6),
-      straightFrontBalance: clamp(baseSpec.aero.straightFrontBalance + balanceDelta, 0.3, 0.6),
+      cornerFrontBalance: clamp(baseSpec.aero.cornerFrontBalance + balanceDelta, 0.28, 0.62),
+      straightFrontBalance: clamp(baseSpec.aero.straightFrontBalance + balanceDelta, 0.28, 0.62),
     },
     suspension: {
       ...baseSpec.suspension,

@@ -24,9 +24,18 @@ describe('Selectable Vehicle Classes', () => {
     await RAPIER.init();
   });
 
-  it('exports metadata and specs for all 5 classes', () => {
+  it('exports metadata and specs for all 6 classes', () => {
     const ids = VEHICLE_CLASSES.map((c) => c.id);
-    expect(ids).toEqual(['af26', 'classic_v10', 'classic_v12', 'electric_fe', 'safety_gt']);
+    expect(ids).toEqual(['af26', 'classic_v8', 'classic_v10', 'classic_v12', 'electric_fe', 'safety_gt']);
+
+    expect(VEHICLE_SPECS.classic_v8.engineKind).toBe('v8_na');
+    expect(VEHICLE_SPECS.classic_v8.massKg).toBe(640);
+    expect(VEHICLE_SPECS.classic_v8.powertrain.icePeakPowerKw).toBe(565);
+    expect(VEHICLE_SPECS.classic_v8.powertrain.maxRpm).toBe(18000);
+    expect(VEHICLE_SPECS.classic_v8.forwardGearCount).toBe(7);
+    expect(VEHICLE_SPECS.classic_v8.hasActiveAero).toBe(false);
+    expect(VEHICLE_SPECS.classic_v8.hasErs).toBe(false);
+    expect(VEHICLE_SPECS.classic_v8.hasHalo).toBe(false);
 
     expect(VEHICLE_SPECS.classic_v10.massKg).toBe(605);
     expect(VEHICLE_SPECS.classic_v10.powertrain.maxRpm).toBe(19000);
@@ -160,8 +169,8 @@ describe('Selectable Vehicle Classes', () => {
     world.free();
   });
 
-  it('runs classic_v10 and classic_v12 cleanly in Rapier without NaN and reports exact class/engineKind', () => {
-    for (const id of ['classic_v10', 'classic_v12'] as const) {
+  it('runs classic_v8, classic_v10 and classic_v12 cleanly in Rapier without NaN and reports exact class/engineKind', () => {
+    for (const id of ['classic_v8', 'classic_v10', 'classic_v12'] as const) {
       const spec = VEHICLE_SPECS[id];
       const world = createFlatWorld();
       const car = new VehicleController(world, { position: { x: 0, y: 0.72, z: 0 }, spec });

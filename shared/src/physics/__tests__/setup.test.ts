@@ -43,7 +43,7 @@ describe('Car Setup System', () => {
     );
     expect(monaco.suspension.restLength).toBeGreaterThan(monza.suspension.restLength);
 
-    // Front-biased wings shift aero balance forward
+    // Front-biased wings shift aero balance forward (±0.08)
     const frontBiased = applySetupToSpec(CAR_SPEC_2026, {
       ...DEFAULT_CAR_SETUP,
       frontWing: 10,
@@ -55,13 +55,18 @@ describe('Car Setup System', () => {
       rearWing: 10,
     });
     expect(frontBiased.aero.cornerFrontBalance).toBeCloseTo(
-      CAR_SPEC_2026.aero.cornerFrontBalance + 0.05,
+      CAR_SPEC_2026.aero.cornerFrontBalance + 0.08,
       5,
     );
     expect(rearBiased.aero.cornerFrontBalance).toBeCloseTo(
-      CAR_SPEC_2026.aero.cornerFrontBalance - 0.05,
+      CAR_SPEC_2026.aero.cornerFrontBalance - 0.08,
       5,
     );
+
+    // Lower ride height generates up to +8% ground-effect downforce bonus
+    const lowRide = applySetupToSpec(CAR_SPEC_2026, { ...DEFAULT_CAR_SETUP, rideHeight: 1 });
+    const highRide = applySetupToSpec(CAR_SPEC_2026, { ...DEFAULT_CAR_SETUP, rideHeight: 10 });
+    expect(lowRide.aero.cornerClA / highRide.aero.cornerClA).toBeCloseTo(1.08, 2);
 
     // Brake pressure scales maxTotalTorqueNm
     expect(monza.brakes.maxTotalTorqueNm).toBeGreaterThan(monaco.brakes.maxTotalTorqueNm);
@@ -79,7 +84,7 @@ describe('Car Setup System', () => {
 
     car.setSetup({ frontWing: 99, brakePressure: 0.2 });
     expect(car.getSetup().frontWing).toBe(10);
-    expect(car.getSetup().brakePressure).toBe(0.75);
+    expect(car.getSetup().brakePressure).toBe(0.7);
 
     world.free();
   });

@@ -887,14 +887,21 @@ export class VehicleController {
       };
     }
 
-    // 6. Step dynamic tire wear & temperature
+    // 6. Step dynamic per-wheel tire wear, thermal & lock-up flat-spot state
+    const makeTireSample = (wt: WheelTelemetry) => ({
+      grounded: wt.grounded,
+      normalLoadN: wt.normalLoadN,
+      slipRatio: wt.slipRatio,
+      slipAngleRad: wt.slipAngleRad,
+      locked: brake > 0.25 && Math.abs(forwardSpeedMs) > 8 && Math.abs(wt.slipRatio) > 0.32,
+    });
     stepTireState(
       this.tireState,
       [
-        this.wheels[0].telemetry,
-        this.wheels[1].telemetry,
-        this.wheels[2].telemetry,
-        this.wheels[3].telemetry,
+        makeTireSample(this.wheels[0].telemetry),
+        makeTireSample(this.wheels[1].telemetry),
+        makeTireSample(this.wheels[2].telemetry),
+        makeTireSample(this.wheels[3].telemetry),
       ],
       forwardSpeedMs,
       this.isWetSurface,

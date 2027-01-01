@@ -113,6 +113,7 @@ export class RaceState extends Schema {
   declare damageEnabled: boolean;
   declare penaltiesEnabled: boolean;
   declare tireWearEnabled: boolean;
+  declare collisionsEnabled: boolean;
   declare players: MapSchema<PlayerState>;
   declare chat: ArraySchema<ChatMessage>;
 
@@ -130,6 +131,7 @@ export class RaceState extends Schema {
     this.damageEnabled = true;
     this.penaltiesEnabled = true;
     this.tireWearEnabled = true;
+    this.collisionsEnabled = true;
     this.players = new MapSchema<PlayerState>();
     this.chat = new ArraySchema<ChatMessage>();
   }
@@ -148,6 +150,7 @@ defineTypes(RaceState, {
   damageEnabled: 'boolean',
   penaltiesEnabled: 'boolean',
   tireWearEnabled: 'boolean',
+  collisionsEnabled: 'boolean',
   players: { map: PlayerState },
   chat: [ChatMessage],
 });

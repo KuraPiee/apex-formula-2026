@@ -234,4 +234,64 @@ describe('Tire Compounds, Wear, Temperature, Pit Service & Limiter', () => {
     expect(overRev.state.icePowerKw).toBeCloseTo(spec.icePeakPowerKw, 1);
     expect(overRev.wheelDriveTorqueNm).toBeGreaterThan(0);
   });
+
+  it('heats and flat-spot wears locked wheels independently and accelerates wear above 118°C', () => {
+    const tires = createInitialTireState('soft', 88);
+    const rolling = { grounded: true, normalLoadN: 4500, slipRatio: 0.05, slipAngleRad: 0.04, locked: false };
+    const locked = { grounded: true, normalLoadN: 5500, slipRatio: -0.9, slipAngleRad: 0.05, locked: true };
+
+    for (let i = 0; i < 60; i++) {
+      stepTireState(tires, [locked, rolling, rolling, rolling], 65, false, FIXED_PHYSICS_DT);
+    }
+    // FL locked wheel must heat up and wear dramatically faster than FR
+    expect(tires.tempC[0]).toBeGreaterThan(tires.tempC[1] + 15);
+    expect(tires.wear[0]).toBeLessThan(tires.wear[1] - 0.008);
+
+    // Overheated (>118°C) tire wears 1.8x faster than optimal
+    const opt = createInitialTireState('soft', 96);
+    const hot = createInitialTireState('soft', 126);
+    stepTireState(opt, [rolling, rolling, rolling, rolling], 60, false, FIXED_PHYSICS_DT);
+    stepTireState(hot, [rolling, rolling, rolling, rolling], 60, false, FIXED_PHYSICS_DT);
+    expect(1 - hot.wear[0]).toBeGreaterThan((1 - opt.wear[0]) * 1.6);
+  });
+
+  it('pulses exhaustBackfire on shifts, rev-limiter, and overrun (zero for electric)', () => {
+    const iceSpec = CAR_SPEC_2026.powertrain;
+    const baseIce = createInitialPowertrainState(iceSpec);
+    const shifted = stepPowertrain(
+      { ...baseIce, gear: 3, rpm: 11200 },
+      {
+        throttle: 1,
+        brake: 0,
+        drivenWheelAvgOmega: 150,
+        vehicleSpeedMs: 55,
+        shiftUpRequested: true,
+        shiftDownRequested: false,
+        autoShift: false,
+        ersMode: 'off',
+        overtakeRequested: false,
+        dt: FIXED_PHYSICS_DT,
+      },
+      iceSpec,
+    ).state;
+    expect(shifted.exhaustBackfire).toBe(1.0);
+
+    const overrun = stepPowertrain(
+      { ...baseIce, gear: 4, rpm: iceSpec.maxRpm * 0.8, exhaustBackfire: 0 },
+      {
+        throttle: 0,
+        brake: 0,
+        drivenWheelAvgOmega: 160,
+        vehicleSpeedMs: 55,
+        shiftUpRequested: false,
+        shiftDownRequested: false,
+        autoShift: false,
+        ersMode: 'off',
+        overtakeRequested: false,
+        dt: FIXED_PHYSICS_DT,
+      },
+      iceSpec,
+    ).state;
+    expect(overrun.exhaustBackfire).toBeGreaterThan(0.5);
+  });
 });

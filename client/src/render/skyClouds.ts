@@ -199,7 +199,7 @@ function createShowroomFloorTexture(): THREE.CanvasTexture {
   ctx.font = '700 22px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('APEX FORMULA  •  2026 SHOWROOM', 0, 174);
+  ctx.fillText('KURAPIE FORMULA  •  2027 SHOWROOM', 0, 174);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
