@@ -814,9 +814,18 @@ export class InputManager {
     if (usingAnalog) {
       this.smoothedSteer = this.wheelConfig.enabled
         ? steerTarget
-        : moveTowards(this.smoothedSteer, steerTarget, dt * 9.0);
+        : moveTowards(this.smoothedSteer, steerTarget, dt * 11.0);
     } else {
-      const rate = steerTarget === 0 ? 7.5 : clamp(4.8 - vehicleSpeedKmh / 180, 2.5, 4.8);
+      const isReversing =
+        steerTarget !== 0 &&
+        Math.sign(steerTarget) !== Math.sign(this.smoothedSteer) &&
+        Math.abs(this.smoothedSteer) > 0.02;
+      const rate =
+        steerTarget === 0
+          ? 11.5
+          : isReversing
+            ? 16.0
+            : clamp(9.2 - vehicleSpeedKmh / 150, 6.2, 9.2);
       this.smoothedSteer = moveTowards(this.smoothedSteer, steerTarget, dt * rate);
     }
 

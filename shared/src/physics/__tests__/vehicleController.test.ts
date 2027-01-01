@@ -122,4 +122,56 @@ describe('VehicleController headless 60 Hz simulation', () => {
     expect(Math.abs(launched.lateralSpeedMs)).toBeLessThan(0.15);
     world.free();
   });
+
+  it('delivers crisp turn-in at 70 & 160 km/h, rotates under trail-braking, and stabilizes on release', () => {
+    const yawFromQuat = (q: { x: number; y: number; z: number; w: number }) =>
+      Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z));
+
+    const runTurn = (accelTicks: number, brakeDuringTurn: boolean) => {
+      const world = createFlatWorld();
+      const car = new VehicleController(world, { position: { x: 0, y: 0.72, z: 0 } });
+      const input = createDefaultCarInput();
+      input.throttle = 1;
+      for (let i = 0; i < accelTicks; i++) {
+        car.step(FIXED_PHYSICS_DT, input);
+        world.step();
+      }
+      const speedAtEntry = car.getTelemetry().speedKmh;
+      const yawStart = yawFromQuat(car.getTelemetry().rotation);
+
+      input.throttle = brakeDuringTurn ? 0 : 0.7;
+      input.brake = brakeDuringTurn ? 1 : 0;
+      input.steer = -1; // full left
+      for (let i = 0; i < 45; i++) {
+        car.step(FIXED_PHYSICS_DT, input);
+        world.step();
+      }
+      const yawTurned = Math.abs(yawFromQuat(car.getTelemetry().rotation) - yawStart);
+
+      // Release steering: yaw rate must settle down cleanly without uncontrolled spin-out
+      input.steer = 0;
+      input.brake = 0;
+      input.throttle = 0.4;
+      for (let i = 0; i < 45; i++) {
+        car.step(FIXED_PHYSICS_DT, input);
+        world.step();
+      }
+      const settledYawRate = Math.abs(car.getTelemetry().angularVelocity.y);
+      world.free();
+      return { speedAtEntry, yawTurned, settledYawRate };
+    };
+
+    const lowSpeed = runTurn(110, false); // ~70-85 km/h
+    expect(lowSpeed.yawTurned).toBeGreaterThan(0.32); // crisp >18 deg in 0.75s
+    expect(lowSpeed.settledYawRate).toBeLessThan(0.25);
+
+    const highSpeed = runTurn(240, false); // ~160+ km/h
+    expect(highSpeed.speedAtEntry).toBeGreaterThan(150);
+    expect(highSpeed.yawTurned).toBeGreaterThan(0.22); // crisp high-speed cornering
+    expect(highSpeed.settledYawRate).toBeLessThan(0.25);
+
+    const trailBrake = runTurn(240, true); // S + A full binary keyboard trail-braking
+    expect(trailBrake.yawTurned).toBeGreaterThan(0.2);
+    expect(trailBrake.settledYawRate).toBeLessThan(0.25);
+  });
 });
